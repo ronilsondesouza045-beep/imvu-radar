@@ -261,27 +261,16 @@ object Tracker {
                 }
             }
 
-            // fallback HTTP rapido: listas oficiais; aplica o primeiro hit na hora
+            // A busca de sala publica roda no PublicWatch (modelo do site:
+            // indice local + relation current_room + amigos do alvo + diretorios).
+            // Aqui fica so o fallback privado: salas proprias do alvo.
             val hits = mutableListOf<Pair<String, List<Person>>>()
-            if (currentRoom == null) {
-                try {
-                    hits.addAll(
-                        api.findAllRoomsFor(
-                            p.cid,
-                            listOf("friends", "recent", "explore"),
-                            deadlineMs = System.currentTimeMillis() + 15_000,
-                            stopOnFirst = true
-                        )
-                    )
-                } catch (_: Exception) { }
-                if (currentRoom == null && hits.isNotEmpty()) {
-                    setCurrentRoom(hits.first().first, hits.first().second, "roster")
-                }
+            // espera curta para o IMQ, a relation current_room e o indice publico responderem
+            var waited = 0
+            while (waited < 3_000 && currentRoom == null && lastPublic == null && probeGen.get() == gen) {
+                try { Thread.sleep(150) } catch (_: InterruptedException) { break }
+                waited += 150
             }
-
-            // salas proprias do alvo: varredura lenta, so se ainda nao achou
-            // (nem pelo IMQ/privado, nem pela varredura publica) - evita 240 req pesadas
-            // competindo com a deteccao em rede lenta
             if (currentRoom == null && lastPublic == null) {
                 try { hits.addAll(api.findAllInOwnRooms(p.cid, 120)) } catch (_: Exception) { }
                 if (currentRoom == null && lastPublic == null && hits.isNotEmpty()) {
@@ -290,7 +279,7 @@ object Tracker {
             }
 
             for (h in hits) imq.subscribeRoom(h.first)
-            if (currentRoom == null) {
+            if (currentRoom == null && lastPublic == null) {
                 emit(JSONObject().put("type", "track_status").put("msg", "aguardando evento do IMQ..."))
             }
         }
@@ -699,6 +688,14 @@ object Tracker {
         Notifications.alert(App.ctx, "SALA PÚBLICA", text.toString(), open)
         val total = if (people.length() > 0) people.length() else room.optInt("occupancy", 1)
         falarEntradaPublica(rid, Speech.alvoEntrouPublica(targetNick, name, total))
+        // reflete a sala publica no estado do tracker (aba Privada + assinatura IMQ da sala)
+        if (rid.isNotEmpty()) {
+            pool.submit {
+                if (currentPrivacy != "PRIVADA" && lastPublic != null) {
+                    setCurrentRoom(rid, via = "public_watch")
+                }
+            }
+        }
         emit(
             JSONObject().put("type", "log")
                 .put("msg", "[PUBLIC] $targetNick -> $name (ID: $rid)")

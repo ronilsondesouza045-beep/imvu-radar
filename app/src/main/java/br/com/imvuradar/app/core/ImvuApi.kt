@@ -31,6 +31,18 @@ data class RoomHint(
     val occupancy: Int
 )
 
+/** sala de uma lista/diretorio publico (nome, privacidade e ocupacao denormalizados) */
+data class RoomEntry(
+    val rid: String,
+    val name: String,
+    val privacy: String,
+    val occupancy: Int,
+    val capacity: Int,
+    val owner: String,
+    val image: String,
+    val render: String
+)
+
 /**
  * Cliente da API do IMVU (api.imvu.com) - porta do motor validado em Python.
  * Login -> sauce + cid + session_id; listas oficiais; roster; entrar/sair de sala.
@@ -66,6 +78,7 @@ class ImvuApi {
     @Volatile var displayName: String = ""
     @Volatile var lastError: String = ""
     @Volatile var loggedIn: Boolean = false
+    @Volatile var lastStatus: Int = 0
 
     private val jsonType = "application/json; charset=utf-8".toMediaType()
     private val _rosterCache = ConcurrentHashMap<String, Pair<Long, List<Person>>>()
@@ -113,9 +126,11 @@ class ImvuApi {
             }
             (if (fast) fastHttp else http).newCall(b.build()).execute().use { resp ->
                 applyCookies(resp)
+                lastStatus = resp.code
                 resp.code to (resp.body?.string() ?: "")
             }
         } catch (e: Exception) {
+            lastStatus = 0
             lastError = e.message ?: "erro de rede"
             null
         }
@@ -206,15 +221,22 @@ class ImvuApi {
     }
 
     // ---------------- usuarios ----------------
+    /**
+     * A busca do IMVU e fuzzy ("irOni" pode devolver "Guest_Ironi" antes do alvo).
+     * Prioriza o username exato (ignorando caixa) e usa o primeiro como fallback,
+     * igual ao resolve do backend do site.
+     */
     fun resolve(nick: String): Person? {
         val env = getJson("/user?username=" + java.net.URLEncoder.encode(nick, "UTF-8")) ?: return null
         val den = env.optJSONObject("denormalized") ?: return null
+        val wanted = nick.trim().lowercase()
+        var fallback: Person? = null
         val keys = den.keys()
         while (keys.hasNext()) {
             val k = keys.next()
             if (!k.contains("/user/user-")) continue
             val d = den.optJSONObject(k)?.optJSONObject("data") ?: continue
-            return Person(
+            val p = Person(
                 cid = k.substringAfterLast("user-"),
                 username = d.optString("username", nick),
                 displayName = d.optString("display_name", nick),
@@ -225,8 +247,49 @@ class ImvuApi {
                 online = d.optBoolean("online"),
                 portrait = d.optString("avatar_portrait_image", "")
             )
+            if (p.username.lowercase() == wanted) return p
+            if (fallback == null) fallback = p
         }
-        return null
+        return fallback
+    }
+
+    /**
+     * Sala atual do cid pela relation `current_room` do no /user/user-<cid>.
+     * Uma unica requisicao: e o caminho instantaneo do site para sala publica.
+     */
+    fun currentRoom(cid: String, fast: Boolean = false): String {
+        if (cid.isBlank()) return ""
+        val env = getJson("/user/user-$cid", fast) ?: return ""
+        val den = env.optJSONObject("denormalized") ?: return ""
+        val keys = den.keys()
+        while (keys.hasNext()) {
+            val k = keys.next()
+            if (!k.endsWith("/user/user-$cid") && !k.endsWith("user-$cid")) continue
+            val rel = den.optJSONObject(k)?.optJSONObject("relations") ?: continue
+            val url = rel.optString("current_room", "")
+            if (url.isEmpty()) continue
+            val m = Regex("room-(\\d+-\\d+)", RegexOption.IGNORE_CASE).find(url)
+                ?: Regex("(\\d+-\\d+)\\s*$").find(url.trim())
+            if (m != null) return m.groupValues[1]
+        }
+        return ""
+    }
+
+    /** cids dos amigos de um usuario qualquer (Tier 3 do site: sala atual dos amigos) */
+    fun friendCidsOf(cid: String, limit: Int = 40, fast: Boolean = false): List<String> {
+        if (cid.isBlank()) return emptyList()
+        val env = getJson("/user/user-$cid/friends?limit=$limit", fast) ?: return emptyList()
+        val den = env.optJSONObject("denormalized") ?: return emptyList()
+        val out = LinkedHashSet<String>()
+        val keys = den.keys()
+        while (keys.hasNext()) {
+            val k = keys.next()
+            val rel = den.optJSONObject(k)?.optJSONObject("relations") ?: continue
+            if (!rel.has("viewer_friend") && !rel.has("friend")) continue
+            val id = k.substringAfterLast("user-").trim()
+            if (id.isNotEmpty() && id.all { it.isDigit() } && id != cid) out.add(id)
+        }
+        return out.toList()
     }
 
     fun online(cid: String): Boolean {
@@ -268,6 +331,93 @@ class ImvuApi {
             }
         }
         return out
+    }
+
+    // ---------------- diretorio publico (modelo do backend do site) ----------------
+
+    private fun normUrl(u: String): String = if (u.startsWith("//")) "https:$u" else u
+
+    private fun roomIdOf(url: String): String? {
+        val m = Regex("room-(\\d+-\\d+)").find(url) ?: Regex("(\\d+-\\d+)\\s*$").find(url.trim())
+        return m?.groupValues?.get(1)
+    }
+
+    /** no com data.items: em lista normal termina em /rooms; em pagina com query a chave e o id do envelope */
+    private fun itemsOf(env: JSONObject): JSONArray {
+        val den = env.optJSONObject("denormalized") ?: return JSONArray()
+        val id = env.optString("id", "")
+        if (id.isNotEmpty()) {
+            val arr = den.optJSONObject(id)?.optJSONObject("data")?.optJSONArray("items")
+            if (arr != null) return arr
+        }
+        val keys = den.keys()
+        while (keys.hasNext()) {
+            val arr = den.optJSONObject(keys.next())?.optJSONObject("data")?.optJSONArray("items")
+            if (arr != null) return arr
+        }
+        return JSONArray()
+    }
+
+    private fun entryFromData(rid: String, d: JSONObject): RoomEntry {
+        val name = d.optString("name", "")
+        if (name.isNotEmpty()) _roomNames[rid] = name
+        val image = normUrl(d.optString("image_url", ""))
+        val render = normUrl(d.optString("themed_image_url", "").ifBlank { d.optString("image_url", "") })
+        return RoomEntry(
+            rid = rid,
+            name = name,
+            privacy = d.optString("privacy", ""),
+            occupancy = d.optInt("occupancy", 0),
+            capacity = d.optInt("capacity", 0),
+            owner = d.optString("owner_avatarname", ""),
+            image = image,
+            render = render
+        )
+    }
+
+    /** converte um envelope de room_list (normal ou paginado) em entradas de sala */
+    fun roomEntriesFromEnvelope(env: JSONObject): List<RoomEntry> {
+        val den = env.optJSONObject("denormalized") ?: return emptyList()
+        val out = ArrayList<RoomEntry>()
+        val seen = HashSet<String>()
+        val items = itemsOf(env)
+        for (i in 0 until items.length()) {
+            val item = items.optString(i, "")
+            if (item.isEmpty()) continue
+            val itemNode = den.optJSONObject(item)
+            val ref = itemNode?.optJSONObject("relations")?.optString("ref", "")?.ifBlank { item } ?: item
+            val rid = roomIdOf(ref) ?: continue
+            if (!seen.add(rid)) continue
+            val d = den.optJSONObject(ref)?.optJSONObject("data") ?: itemNode?.optJSONObject("data") ?: JSONObject()
+            out.add(entryFromData(rid, d))
+        }
+        if (out.isEmpty()) {
+            // fallback: alguns envelopes trazem os nos /room/room-<rid> direto
+            val keys = den.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                if (!k.contains("/room/room-")) continue
+                val rid = roomIdOf(k) ?: continue
+                val d = den.optJSONObject(k)?.optJSONObject("data") ?: continue
+                if (d.optString("name", "").isEmpty()) continue
+                if (!seen.add(rid)) continue
+                out.add(entryFromData(rid, d))
+            }
+        }
+        return out
+    }
+
+    /** entradas (com metadados) de uma lista oficial: recent/explore/feature/friends */
+    fun roomListEntries(listId: String, fast: Boolean = false): List<RoomEntry> {
+        val env = getJson("/room_list/room_list-$cid-$listId/rooms", fast) ?: return emptyList()
+        return roomEntriesFromEnvelope(env)
+    }
+
+    /** uma pagina do diretorio de salas de chat (explore/rooms paginado) */
+    fun exploreRoomsPage(startIndex: Int, limit: Int = 100, fast: Boolean = true): List<RoomEntry>? {
+        val path = "/room_list/room_list-$cid-explore/rooms?room_type=chat&start_index=$startIndex&limit=$limit"
+        val env = getJson(path, fast) ?: return null
+        return roomEntriesFromEnvelope(env)
     }
 
     /** callback disparado a cada roster lido (o Tracker usa pra alimentar o indice) */
