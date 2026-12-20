@@ -24,12 +24,16 @@ data class Person(
     val gender: String = ""
 )
 
-/** dados do chat de uma sala (fila IMQ das mensagens + mount) */
+/** dados do chat de uma sala (fila IMQ das mensagens + mount + URLs resolvidas) */
 data class ChatInfo(
     val imqQueue: String,
     val messagesMount: String,
     val realtimeId: String,
-    val participantsQueue: String
+    val participantsQueue: String,
+    val participantsUrl: String = "",
+    val name: String = "",
+    val owner: String = "",
+    val privacy: String = ""
 )
 
 /** sala atual de um amigo, ja com o no da sala denormalizado na lista do IMVU */
@@ -88,6 +92,7 @@ class ImvuApi {
     @Volatile var lastError: String = ""
     @Volatile var loggedIn: Boolean = false
     @Volatile var lastStatus: Int = 0
+    @Volatile var lastChatStatus: Int = 0
 
     private val jsonType = "application/json; charset=utf-8".toMediaType()
     private val _rosterCache = ConcurrentHashMap<String, Pair<Long, List<Person>>>()
@@ -123,7 +128,8 @@ class ImvuApi {
             b.header("User-Agent", Config.UA)
             b.header("Accept", "application/json")
             if (cookies.isNotEmpty()) b.header("Cookie", cookieHeader())
-            if (withSauce && sauce.isNotEmpty()) {
+            // igual ao client do site: logado, manda o sauce em todas as requisicoes
+            if (sauce.isNotEmpty() && (withSauce || loggedIn)) {
                 b.header("x-imvu-sauce", sauce)
                 b.header("x-imvu-application", "next_desktop/1")
             }
@@ -578,33 +584,132 @@ class ImvuApi {
         return r.first
     }
 
+    private fun errorText(body: String): String {
+        return try {
+            val j = JSONObject(body)
+            j.optString("message", "").ifBlank { j.optString("error", "") }
+        } catch (_: Exception) {
+            body.take(120).replace(Regex("\\s+"), " ").trim()
+        }
+    }
+
     /**
-     * Chat de uma sala: fila IMQ das mensagens, mount e id usado no payload.
-     * GET /chat/chat-<rid> -> data.imq_queue ("/chat/1625689293"), data.imq_messages_mount ("messages").
+     * Le um recurso de chat (relacao `chat` da sala ou /chat/chat-<rid>) e monta o
+     * ChatInfo: fila IMQ das mensagens, mount, id do payload, URL/queue de participantes
+     * e dados da sala (nome/dono/privacidade) quando presentes.
      */
-    fun chatInfo(rid: String, fast: Boolean = false): ChatInfo? {
-        val env = getJson("/chat/chat-$rid", fast) ?: return null
+    private fun fetchChatInfo(url: String, rid: String, fallback: ChatInfo? = null): ChatInfo? {
+        val r = raw(url, withSauce = true) ?: return null
+        lastChatStatus = r.first
+        if (r.first !in 200..299) return null
+        val env = try { JSONObject(r.second) } catch (_: Exception) { return null }
         val den = env.optJSONObject("denormalized") ?: return null
+        var chatNode: JSONObject? = null
+        var participantsQueue = ""
+        var participantsUrl = ""
         val keys = den.keys()
         while (keys.hasNext()) {
             val k = keys.next()
-            val d = den.optJSONObject(k)?.optJSONObject("data") ?: continue
-            val queue = d.optString("imq_queue", "")
-            if (queue.isEmpty()) continue
-            return ChatInfo(
-                imqQueue = queue,
-                messagesMount = d.optString("imq_messages_mount", "").ifBlank { "messages" },
-                realtimeId = queue.substringAfterLast('/'),
-                participantsQueue = "inv:/chat/chat-$rid"
-            )
+            val node = den.optJSONObject(k) ?: continue
+            val d = node.optJSONObject("data") ?: continue
+            if (d.optString("imq_queue", "").isNotEmpty() && chatNode == null) chatNode = node
+            val upd = node.optJSONObject("updates")
+            if (k.endsWith("/participants") && upd != null && upd.optString("mount", "") == "edge:participants") {
+                participantsQueue = upd.optString("queue", "")
+            }
+            if (d.has("items") && node.optJSONObject("relations")?.optString("ref", "") == null && k.endsWith("/participants")) {
+                if (participantsUrl.isEmpty()) participantsUrl = k
+            }
         }
-        return null
+        val node = chatNode ?: return null
+        val d = node.optJSONObject("data") ?: return null
+        val queue = d.optString("imq_queue", "")
+        if (queue.isEmpty()) return null
+        val rel = node.optJSONObject("relations") ?: JSONObject()
+        val relParticipants = rel.optString("participants", "").ifBlank { participantsUrl }
+            .ifBlank { "${Config.API}/chat/chat-$rid/participants" }
+        return ChatInfo(
+            imqQueue = queue,
+            messagesMount = d.optString("imq_messages_mount", "").ifBlank { "messages" },
+            realtimeId = queue.substringAfterLast('/'),
+            participantsQueue = participantsQueue.ifBlank { "inv:/chat/chat-$rid" },
+            participantsUrl = relParticipants,
+            name = fallback?.name ?: "",
+            owner = fallback?.owner ?: "",
+            privacy = fallback?.privacy ?: ""
+        )
     }
 
-    /** entra no chat como a conta logada; devolve (http, participantUrl, mensagem de erro) */
-    fun enterChat(rid: String): Triple<Int, String, String> {
+    /**
+     * Resolve o chat da sala como o @imvu/client: GET /room/room-<rid> -> relations.chat
+     * -> GET do chat. Se a sala nao expuser a relation, tenta /chat/chat-<rid> direto.
+     * Devolve (ChatInfo?, motivo do erro quando null).
+     */
+    fun resolveChat(rid: String): Pair<ChatInfo?, String> {
+        var roomName = ""
+        var roomOwner = ""
+        var roomPrivacy = ""
+        var chatUrl = ""
+        var roomHttp = 0
+        var roomErr = ""
+        val rr = raw("/room/room-$rid", withSauce = true)
+        if (rr == null) return Pair(null, "falha de rede ao ler a sala")
+        roomHttp = rr.first
+        if (rr.first in 200..299) {
+            try {
+                val env = JSONObject(rr.second)
+                val den = env.optJSONObject("denormalized")
+                if (den != null) {
+                    val keys = den.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        val node = den.optJSONObject(k) ?: continue
+                        val d = node.optJSONObject("data") ?: continue
+                        val rel = node.optJSONObject("relations")
+                        if (rel != null && rel.optString("chat", "").isNotEmpty()) {
+                            chatUrl = rel.optString("chat", "")
+                            roomName = d.optString("name", "")
+                            roomOwner = d.optString("owner_avatarname", "")
+                            roomPrivacy = d.optString("privacy", "")
+                            if (d.optBoolean("supports_audience", false)) {
+                                return Pair(null, "Essa sala é do tipo live (audiência) e não tem chat clássico para o bot entrar.")
+                            }
+                            break
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        } else {
+            roomErr = errorText(rr.second)
+        }
+        val placeholder = ChatInfo("", "", "", "", name = roomName, owner = roomOwner, privacy = roomPrivacy)
+        if (chatUrl.isNotEmpty()) {
+            val byRel = fetchChatInfo(chatUrl, rid, placeholder)
+            if (byRel != null) return Pair(byRel, "")
+        }
+        val direct = fetchChatInfo("${Config.API}/chat/chat-$rid", rid, placeholder)
+        if (direct != null) return Pair(direct, "")
+        if (roomHttp !in 200..299) {
+            val detail = if (roomErr.isNotBlank()) ": $roomErr" else ""
+            return Pair(null, "Sala não encontrada ou sem acesso (HTTP $roomHttp)$detail")
+        }
+        val cs = lastChatStatus
+        if (cs != 0 && cs !in 200..299) {
+            return if (cs == 429) Pair(null, "O IMVU limitou as requisições (HTTP 429); aguarde um pouco e tente de novo.")
+            else Pair(null, "Não consegui ler o chat da sala (HTTP $cs).")
+        }
+        return Pair(null, "A sala $rid não tem chat clássico acessível para o bot (pode ser sala restrita ou ao vivo).")
+    }
+
+    /** compatibilidade: so o ChatInfo, sem o motivo do erro */
+    fun chatInfo(rid: String, fast: Boolean = false): ChatInfo? = resolveChat(rid).first
+
+    /** entra no chat pela URL de participantes do recurso chat; devolve (http, participantUrl, erro) */
+    fun enterChatUrl(participantsUrl: String): Triple<Int, String, String> {
+        if (participantsUrl.isBlank()) return Triple(0, "", "URL de participantes vazia")
         val body = JSONObject().put("id", "${Config.API}/user/user-$cid").toString()
-        val r = raw("/chat/chat-$rid/participants", "POST", body, withSauce = true) ?: return Triple(0, "", "falha de rede")
+        val r = raw(participantsUrl, "POST", body, withSauce = true) ?: return Triple(0, "", "falha de rede")
         var pid = ""
         var msg = ""
         try {
@@ -615,6 +720,10 @@ class ImvuApi {
         }
         return Triple(r.first, pid, msg)
     }
+
+    /** entra no chat como a conta logada; devolve (http, participantUrl, mensagem de erro) */
+    fun enterChat(rid: String): Triple<Int, String, String> =
+        enterChatUrl("${Config.API}/chat/chat-$rid/participants")
 
     /** renova a presenca no chat (POST {} no participantUrl) */
     fun participantKeepAlive(url: String): Int {

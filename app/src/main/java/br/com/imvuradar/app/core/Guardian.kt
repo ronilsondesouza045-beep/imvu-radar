@@ -477,17 +477,19 @@ object Guardian {
         val imqObj = imq ?: return
         synchronized(lock) { joining = true; lastError = "" }
         pushState()
-        val info = try { api.chatInfo(rid) } catch (_: Exception) { null }
+        // Resolve o chat como o client do site: /room/room-<rid> -> relations.chat -> recurso chat
+        val resolved = try { api.resolveChat(rid) } catch (_: Exception) { Pair(null, "falha de rede") }
+        val info = resolved.first
         if (info == null) {
-            synchronized(lock) {
-                joining = false
-                lastError = "Não consegui ler o chat da sala $rid. Confira o ID e tente de novo."
-            }
-            joinBlockedUntil = System.currentTimeMillis() + 15_000L
-            pushState()
+            val why = resolved.second.ifBlank { "Não consegui ler o chat da sala $rid." }
+            val msg = "Não consegui entrar na sala $rid: $why"
+            synchronized(lock) { joining = false; lastError = msg }
+            joinBlockedUntil = System.currentTimeMillis() + 25_000L
+            addEvent("error", msg)
             return
         }
-        val entered = try { api.enterChat(rid) } catch (_: Exception) { Triple(0, "", "falha de rede") }
+        val targetUrl = info.participantsUrl.ifBlank { "${Config.API}/chat/chat-$rid/participants" }
+        val entered = try { api.enterChatUrl(targetUrl) } catch (_: Exception) { Triple(0, "", "falha de rede") }
         val code = entered.first
         if (code !in 200..299) {
             val detail = entered.third
@@ -496,17 +498,19 @@ object Guardian {
                 detail.contains("not eligible", true) ->
                     "O IMVU recusou a entrada: a conta do bot não tem a idade/verificação exigida por essa sala."
                 code == 401 -> "Sessão do bot expirou; renovando login..."
+                code == 429 -> "O IMVU limitou as requisições (HTTP 429); tentando de novo em 1 min."
                 code == 403 -> "O IMVU recusou a entrada (HTTP 403). Use uma sala que permita o bot."
                 else -> "O IMVU recusou a entrada (HTTP $code). ${detail.take(100)}".trim()
             }
             synchronized(lock) { joining = false; lastError = friendly }
-            joinBlockedUntil = System.currentTimeMillis() + 20_000L
+            joinBlockedUntil = System.currentTimeMillis() + if (code == 429) 60_000L else 20_000L
             addEvent("error", friendly)
             return
         }
-        val purl = entered.second.ifBlank { "${Config.API}/chat/chat-$rid/participants/user-${api.cid}" }
-        val label = try { api.roomLabel(rid) } catch (_: Exception) { Pair("", "") }
-        val rname = label.first.ifBlank { rid }
+        val purl = entered.second.ifBlank { "$targetUrl/user-${api.cid}" }
+        val rname = info.name.ifBlank {
+            try { api.roomLabel(rid).first } catch (_: Exception) { "" }
+        }.ifBlank { rid }
         val roster = try { api.roster(rid) } catch (_: Exception) { emptyList() }
         val present = HashSet<String>()
         val names = HashMap<String, String>()
