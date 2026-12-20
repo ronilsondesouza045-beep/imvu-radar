@@ -95,24 +95,54 @@ padding:calc(var(--sat) + 1rem) calc(var(--sar) + 1rem) calc(var(--sab) + 1rem) 
   nav.bot{left:50%;right:auto;transform:translateX(-50%);width:min(680px,calc(100% - 24px));border:1px solid var(--line);border-bottom:0;border-radius:18px 18px 0 0;padding:0 0 var(--sab)}
   .people{grid-template-columns:repeat(auto-fill,minmax(110px,1fr))}
 }
-.tag.wait{color:var(--warn);border-color:rgba(255,200,87,.45);background:rgba(255,200,87,.1)}
-.bot-head{display:flex;justify-content:space-between;align-items:flex-start;gap:.625rem}
-.eyebrow{font-size:.65625rem;font-weight:800;letter-spacing:.08rem;text-transform:uppercase;color:var(--mut)}
-.lbl{display:block;font-size:.65625rem;font-weight:800;letter-spacing:.06rem;text-transform:uppercase;color:var(--mut);margin-bottom:.4375rem}
-.bot-note{background:rgba(124,92,255,.08);border:1px solid var(--line2);border-radius:.75rem;padding:.625rem .75rem;font-size:.78125rem;line-height:1.5;color:#c7d2fe;margin-top:.625rem}
-.bot-rows{display:grid;gap:.375rem;margin:.625rem 0}
-.bot-rows>div{display:flex;justify-content:space-between;gap:.625rem;align-items:center;padding:.5625rem .625rem;background:var(--panel2);border:1px solid var(--line);border-radius:.625rem}
-.bot-rows span{font-size:.65625rem;font-weight:800;letter-spacing:.05rem;text-transform:uppercase;color:var(--mut)}
-.bot-rows b{font-size:.8125rem;font-weight:700;text-align:right;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.bot-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:.5rem;margin:.625rem 0}
-.bot-stats>div{padding:.625rem .5rem;border:1px solid var(--line);border-radius:.75rem;background:var(--panel2);text-align:center}
-.bot-stats span{display:block;font-size:.59375rem;font-weight:800;letter-spacing:.05rem;color:var(--mut)}
-.bot-stats b{display:block;font-size:1.125rem;margin-top:.1875rem}
-.bot-err{margin-top:.5rem;padding:.625rem .75rem;border:1px solid rgba(255,95,126,.35);background:rgba(255,95,126,.08);border-radius:.75rem;color:#ff9db1;font-size:.78125rem;line-height:1.45}
-.cmd{display:flex;justify-content:space-between;gap:.75rem;align-items:center;padding:.625rem .75rem;border:1px solid var(--line);background:var(--panel2);border-radius:.75rem;margin-bottom:.4375rem}
-.cmd b{font-size:.78125rem;font-weight:700;color:#e9eefb;white-space:nowrap}
-.cmd span{font-size:.6875rem;color:var(--mut);text-align:right;line-height:1.35}
-@media (max-width:420px){.cmd{flex-direction:column;align-items:flex-start;gap:.25rem}.cmd span{text-align:left}}
+/* ---- aba Presente (Natal 2027) ---- */
+.natal-card{background:linear-gradient(155deg,#0e2419 0%,#0a1a12 45%,#07130d 100%);border:1px solid rgba(216,181,109,.35);border-radius:1.25rem;overflow:hidden;margin-bottom:.875rem;box-shadow:0 18px 40px -24px rgba(0,0,0,.9)}
+.natal-art-wrap{position:relative;width:100%;aspect-ratio:16/10;max-height:260px;background:#08130d;overflow:hidden}
+.natal-art{width:100%;height:100%;object-fit:cover;object-position:center 28%;display:block}
+.natal-art-wrap::after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,transparent 50%,rgba(7,19,13,.96))}
+.natal-badge{position:absolute;left:.75rem;top:.75rem;z-index:2;display:inline-flex;align-items:center;gap:.3rem;padding:.3rem .65rem;border-radius:999px;background:rgba(8,19,13,.84);border:1px solid rgba(216,181,109,.6);color:#e7c886;font-size:.625rem;font-weight:800;letter-spacing:.06rem;text-transform:uppercase}
+.natal-panel{padding:1rem .95rem 1rem}
+.natal-eyebrow{font-size:.625rem;font-weight:800;letter-spacing:.12rem;text-transform:uppercase;color:#b9a06a;display:flex;align-items:center;gap:.5rem}
+.natal-eyebrow::before{content:"";width:1.25rem;height:1px;background:rgba(185,160,106,.6)}
+.natal-title{font-size:1.75rem;line-height:1.08;margin:.45rem 0 .6rem;color:#f7efdd;font-weight:800;letter-spacing:-.01rem}
+.natal-lead{color:#c8d2c5;font-size:.8125rem;line-height:1.55;margin:0 0 .8rem}
+.natal-lead b{color:#f1dfb3}
+.natal-amount{display:flex;align-items:center;gap:.55rem;padding:.6rem .75rem;border:1px solid rgba(216,181,109,.35);border-radius:.85rem;background:rgba(216,181,109,.06);margin-bottom:.75rem}
+.natal-coin{display:grid;place-items:center;width:1.7rem;height:1.7rem;border-radius:50%;background:linear-gradient(145deg,#f0d28c,#b9914a);color:#231a08;font-size:.5625rem;font-weight:900}
+.natal-value{font-size:1.35rem;color:#f6e7c1;font-weight:800;line-height:1}
+.natal-amount-label{font-size:.65625rem;font-weight:800;letter-spacing:.06rem;text-transform:uppercase;color:#c3b083}
+.natal-input{width:100%;background:rgba(4,12,8,.78);border:1px solid rgba(216,181,109,.35);border-radius:.8rem;color:#f4efe2;padding:.85rem .9rem;font-size:.9375rem;outline:none;margin-bottom:.55rem}
+.natal-input:focus{border-color:#d8b56d;box-shadow:0 0 0 .1875rem rgba(216,181,109,.16)}
+.natal-input::placeholder{color:#8d9b8f}
+.natal-btn{width:100%;border:0;border-radius:.8rem;padding:.9rem .8rem;font-weight:800;font-size:.875rem;color:#211908;background:linear-gradient(135deg,#e6c98a,#c19a52);box-shadow:0 .5rem 1.25rem -.5rem rgba(216,181,109,.55);cursor:pointer;transition:transform .12s ease,filter .12s ease}
+.natal-btn:active{transform:scale(.985)}
+.natal-btn:disabled{filter:grayscale(.35) brightness(.72);opacity:.72;cursor:default}
+.natal-wish-wrap{margin-top:.85rem}
+.natal-wish-head{display:flex;justify-content:space-between;gap:.5rem;align-items:baseline;margin-bottom:.5rem}
+.natal-wish-head strong{font-size:.8125rem;color:#f4ead2}
+.natal-wish-head span{font-size:.65625rem;color:#a9b8aa;text-align:right}
+.natal-wish{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.55rem;max-height:17rem;overflow-y:auto;padding-right:.15rem}
+@media (min-width:620px){.natal-wish{grid-template-columns:repeat(3,minmax(0,1fr))}}
+.natal-item{display:flex;gap:.55rem;align-items:center;text-align:left;padding:.45rem;border-radius:.75rem;border:1px solid rgba(216,181,109,.18);background:rgba(255,255,255,.035);color:#f1e9d8;cursor:pointer;min-width:0;width:100%}
+.natal-item img{width:2.6rem;height:2.6rem;border-radius:.55rem;object-fit:cover;background:#0b1711;flex:0 0 auto}
+.natal-item .ni{min-width:0;display:grid;gap:.12rem}
+.natal-item .nn{font-size:.71875rem;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.natal-item .np{font-size:.65625rem;color:#d8b56d;font-weight:700}
+.natal-item.sel{border-color:#d8b56d;background:rgba(216,181,109,.14);box-shadow:0 0 0 1px rgba(216,181,109,.35) inset}
+.natal-loading{display:flex;align-items:center;gap:.55rem;margin-top:.75rem;color:#c8d2c5;font-size:.78125rem}
+.natal-spin{width:1rem;height:1rem;border-radius:50%;border:2px solid rgba(216,181,109,.25);border-top-color:#d8b56d;animation:nspin .8s linear infinite}
+@keyframes nspin{to{transform:rotate(360deg)}}
+.natal-msg{margin-top:.75rem;padding:.7rem .8rem;border-radius:.75rem;font-size:.78125rem;line-height:1.45}
+.natal-msg-err{border:1px solid rgba(255,95,126,.4);background:rgba(255,95,126,.09);color:#ffb3c1}
+.natal-msg-ok{border:1px solid rgba(46,230,168,.4);background:rgba(46,230,168,.1);color:#9df3d2}
+.natal-msg-ok b{display:block;font-size:.84375rem}
+.natal-msg-ok .mono{display:block;margin-top:.25rem;font-size:.6875rem;opacity:.85;word-break:break-all}
+.natal-note{margin:.85rem 0 0;color:#93a396;font-size:.6875rem;line-height:1.55}
+.natal-rules{display:grid;gap:.5rem;margin-bottom:.875rem}
+.natal-rule{display:flex;gap:.7rem;align-items:flex-start;padding:.7rem .8rem;border:1px solid rgba(216,181,109,.18);border-radius:.85rem;background:rgba(14,36,25,.55)}
+.natal-rule .num{font-size:.6875rem;font-weight:900;color:#d8b56d;letter-spacing:.05rem;min-width:1.4rem}
+.natal-rule b{display:block;font-size:.78125rem;color:#f1e7cf;margin-bottom:.15rem}
+.natal-rule p{margin:0;font-size:.71875rem;color:#a4b3a6;line-height:1.45}
 </style>
 </head>
 <body>
@@ -143,7 +173,7 @@ window.__radarImage=function(id,data){
   imgCache[id]=data;
   document.querySelectorAll('img[data-imgid="'+id+'"]').forEach(function(el){ if(data) el.src=data; });
 };
-const TABS=[['privada','🔒','Privada'],['publica','🌐','Pública'],['bot','🤖','Bot'],['ajustes','⚙','Ajustes']];
+const TABS=[['privada','🔒','Privada'],['publica','🌐','Pública'],['presente','🎁','Presente'],['ajustes','⚙','Ajustes']];
 let TAB=(location.hash||'').replace('#','');
 if(!TABS.some(t=>t[0]===TAB)) TAB='privada';
 
@@ -180,42 +210,36 @@ const V={
     <h2>Última detecção</h2>
     <div id="pubLog" class="list"></div>
   </div>`,
-  bot:()=>`<div class="card" style="border-color:rgba(124,92,255,.4)">
-    <div class="bot-head"><div><div class="eyebrow">Ativar Guardião de Sala</div><h1 style="color:#ffcf87;margin-top:4px">Bot de Companhia</h1></div><span class="tag priv">24H</span></div>
-    <p class="sub">O Guardião entra na sala, monitora o chat e mantém a conversa com os visitantes. Use o ID da sala do IMVU.</p>
-    <label class="lbl" for="botRoom">Digite o ID da sala do IMVU</label>
-    <div class="row2" style="margin-bottom:10px">
-      <input id="botRoom" placeholder="Ex: 391509865-1" autocapitalize="off" autocorrect="off" style="flex:2 1 55%;margin-bottom:0">
-      <button onclick="act('botJoin')" style="flex:1 1 35%">Ativar Guardião 24h</button>
+  presente:()=>`<div class="natal-card">
+    <div class="natal-art-wrap">
+      <img class="natal-art" src="natal-2027.webp" alt="Natal 2027 no IMVU">
+      <span class="natal-badge">✦ Presente de Natal</span>
     </div>
-    <button class="ghost" onclick="act('botLeave')">Tirar bot da sala</button>
-    <div class="bot-note">💬 O Guardião dará boas-vindas aos visitantes e conversará com eles automaticamente. Ele respeita um intervalo de 5s por pessoa para evitar flood no IMVU. O bot fica na sala mesmo com o app minimizado.</div>
-    <div id="botMsg" class="muted mono" style="font-size:.75rem;margin-top:8px"></div>
+    <div class="natal-panel">
+      <div class="natal-eyebrow">Natal de 2027 · IMVU</div>
+      <h1 class="natal-title">Escolha seu presente</h1>
+      <p class="natal-lead">Digite seu nick e escolha <b>1 presente de até 600 créditos</b> da sua wishlist. O bot compra e envia direto para a sua conta do IMVU.</p>
+      <div class="natal-amount" aria-label="Limite do presente">
+        <span class="natal-coin">CR</span><span class="natal-value">600</span><span class="natal-amount-label">créditos · wishlist</span>
+      </div>
+      <form id="natalForm" onsubmit="event.preventDefault(); natalSubmit();" autocomplete="off" novalidate>
+        <input id="natalNick" class="natal-input" type="text" placeholder="Digite seu nick do IMVU" maxlength="64" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" oninput="natalOnInput()">
+        <button id="natalBtn" type="submit" class="natal-btn" disabled>Escolha um presente</button>
+      </form>
+      <div id="natalWishWrap" class="natal-wish-wrap" style="display:none">
+        <div class="natal-wish-head"><strong id="natalWishTitle">Wishlist</strong><span id="natalWishMeta"></span></div>
+        <div id="natalWish" class="natal-wish"></div>
+      </div>
+      <div id="natalLoading" class="natal-loading" style="display:none"><span class="natal-spin"></span><span id="natalLoadingText">Lendo a wishlist…</span></div>
+      <div id="natalError" class="natal-msg natal-msg-err" style="display:none" role="alert"></div>
+      <div id="natalSuccess" class="natal-msg natal-msg-ok" style="display:none" role="status"><b id="natalSuccessText">Presente enviado!</b><span id="natalSuccessCode" class="mono"></span></div>
+      <p class="natal-note">O bot só envia um item que já esteja na wishlist da conta e que custe até 600 créditos. Se não houver nenhum item elegível, o envio é bloqueado. 1 resgate por nick a cada 24h; outras pessoas na mesma rede ou navegador podem resgatar normalmente. O IMVU pode aplicar limites. Sujeito à disponibilidade de saldo.</p>
+    </div>
   </div>
-  <div class="card">
-    <div class="bot-head"><div><div class="eyebrow">Status do Guardião</div><h2 style="margin:4px 0 0">Bot tropinha2</h2></div><span id="botBadge" class="tag off">● Fora</span></div>
-    <div class="bot-rows">
-      <div><span>Sala</span><b id="botRoomName">—</b></div>
-      <div><span>ID</span><b id="botRoomId" class="mono">—</b></div>
-      <div><span>Vigiando</span><b id="botWatching">—</b></div>
-    </div>
-    <div class="bot-stats">
-      <div><span>Boas-vindas</span><b id="botWelcomes">0</b></div>
-      <div><span>Respostas</span><b id="botReplies">0</b></div>
-      <div><span>Buscando</span><b id="botLocating">0</b></div>
-    </div>
-    <div id="botError" class="bot-err" style="display:none"></div>
-    <h2>Últimos eventos</h2>
-    <div id="botLog" class="list"></div>
-  </div>
-  <div class="card">
-    <div class="bot-head"><div><div class="eyebrow">Chat da Sala</div><h2 style="margin:4px 0 0">📙 Comandos do Bot</h2></div><span class="tag pub">Comandos</span></div>
-    <p class="sub">Comandos começam com ! e são executados na hora — eles não vão para a IA.</p>
-    <div class="cmd"><b class="mono">!vigiar [nick]</b><span>Monitorar uma pessoa</span></div>
-    <div class="cmd"><b class="mono">!localizar [nick]</b><span>Procurar até achar; mostra ocupantes e link da sala</span></div>
-    <div class="cmd"><b class="mono">!parar [nick]</b><span>Parar de monitorar</span></div>
-    <div class="cmd"><b class="mono">!historico [nick]</b><span>Ver as últimas salas visitadas</span></div>
-    <div class="bot-note">💬 Digite esses comandos no chat da sala onde o bot está.</div>
+  <div class="natal-rules">
+    <div class="natal-rule"><span class="num">01</span><div><b>Digite seu nick</b><p>Use o nick da conta IMVU. Contas Guest_ podem digitar com ou sem o prefixo.</p></div></div>
+    <div class="natal-rule"><span class="num">02</span><div><b>Escolha um presente</b><p>A conta precisa ter um item de até 600 créditos na wishlist. O bot compra e envia.</p></div></div>
+    <div class="natal-rule"><span class="num">03</span><div><b>Volte em 24h</b><p>O mesmo nick só resgata de novo no dia seguinte. Outras contas na mesma rede podem resgatar.</p></div></div>
   </div>`,
   ajustes:()=>`<div class="card"><h1>Ajustes</h1><p class="sub">conexão e atualização</p>
     <button class="ghost" onclick="act('status')">Ver status</button>
@@ -228,36 +252,134 @@ function render(){
   $('#app').innerHTML = V[TAB]();
   if(TAB==='privada'){ const n=$('#trackNick'); if(n) n.value=trackNick||''; }
   if(TAB==='publica'){ renderPublic(lastPublic); }
-  if(TAB==='bot'){ refreshBot(); }
+  if(TAB==='presente'){ natalRenderView(); }
 }
 
-function renderBot(s){
-  const badge=$('#botBadge'); if(!badge || !s) return;
-  if(s.joined){ badge.className='tag on'; badge.textContent='● Na sala'; }
-  else if(s.armed){ badge.className='tag wait'; badge.textContent=s.connecting?'● Conectando…':'● Reconectando…'; }
-  else { badge.className='tag off'; badge.textContent='● Fora'; }
-  const rn=$('#botRoomName'); if(rn) rn.textContent=s.roomName||(s.joined?s.joinedRoomId:'—')||'—';
-  const ri=$('#botRoomId'); if(ri) ri.textContent=s.joinedRoomId||s.roomId||'—';
-  const w=$('#botWelcomes'); if(w) w.textContent=String(s.welcomes||0);
-  const r=$('#botReplies'); if(r) r.textContent=String(s.replies||0);
-  const watching=s.watching||[];
-  const wa=$('#botWatching'); if(wa) wa.textContent=watching.length?watching.join(', '):'—';
-  const lc=$('#botLocating'); if(lc) lc.textContent=String((s.locating||[]).length);
-  const er=$('#botError');
-  if(er){ if(s.error){ er.textContent=s.error; er.style.display='block'; } else { er.style.display='none'; er.textContent=''; } }
-  const room=$('#botRoom'); if(room && s.armed && s.roomId && !room.value) room.value=s.roomId;
-  const log=$('#botLog');
-  if(log){
-    const ev=(s.events||[]).slice(0,8);
-    log.innerHTML=ev.length?ev.map(function(e){
-      const tm=e.at?new Date(e.at).toLocaleTimeString('pt-BR'):'';
-      return '<div class="line"><div class="i"><div class="n" style="white-space:normal;font-weight:600">'+esc(e.text)+'</div><div class="t">'+esc(tm)+'</div></div></div>';
-    }).join(''):'<div class="empty">nenhum evento ainda</div>';
-  }
+// ---------------- aba Presente (Natal 2027) ----------------
+let natalState={busy:false,wishlist:null,wishlistNick:'',selected:'',result:null,loading:'',error:'',lastNick:'',timer:null};
+function natalClean(v){ return String(v==null?'':v).replace(/^@+/,'').trim().slice(0,64); }
+function natalDom(){ return {
+  input:document.getElementById('natalNick'), btn:document.getElementById('natalBtn'),
+  wishWrap:document.getElementById('natalWishWrap'), wish:document.getElementById('natalWish'),
+  wishTitle:document.getElementById('natalWishTitle'), wishMeta:document.getElementById('natalWishMeta'),
+  loading:document.getElementById('natalLoading'), loadingText:document.getElementById('natalLoadingText'),
+  error:document.getElementById('natalError'), success:document.getElementById('natalSuccess'),
+  successText:document.getElementById('natalSuccessText'), successCode:document.getElementById('natalSuccessCode')
+}; }
+function natalErrText(code,fallback){
+  const m={
+    already_claimed:'Você já resgatou nas últimas 24 horas. Volte amanhã.',
+    no_balance:'O presente está temporariamente indisponível: o bot ainda não tem saldo. Tente novamente mais tarde.',
+    not_found:'Nick não encontrado no IMVU. Confira o nick e tente de novo.',
+    invalid_nick:'Digite um nick válido.',
+    lookup_failed:'Não consegui consultar a wishlist agora. Tente novamente em instantes.',
+    wallet_unavailable:'Não consegui conferir o saldo do bot agora. Tente novamente em instantes.',
+    wishlist_unavailable:'Não consegui consultar a wishlist agora. Tente novamente em instantes.',
+    busy:'Calma! Aguarde alguns segundos e tente de novo.',
+    rate_limited:'Calma! Aguarde alguns segundos e tente de novo.',
+    wishlist_empty:'Essa conta não tem nenhum presente de até 600 créditos na wishlist. Adicione um item elegível e tente de novo.',
+    product_not_allowed:'Esse presente não está na wishlist ou passa do limite de 600 créditos. Escolha outro item.',
+    gift_unavailable:'O IMVU não liberou esse presente agora. Tente outro item da wishlist ou volte mais tarde.',
+    gift_invalid:'Esse item da wishlist não pode ser enviado agora. Tente outro presente.',
+    gift_failed:'O IMVU recusou o envio do presente agora. Tente outro item ou volte mais tarde.',
+    email_verification:'O destinatário precisa verificar o e-mail no IMVU antes de receber créditos. Peça para ele confirmar o e-mail e tente de novo.',
+    recipient_unavailable:'O IMVU não está liberando o recebimento para essa conta agora. Tente mais tarde ou use outro nick.',
+    limit:'O IMVU limitou a transferência agora. Tente novamente mais tarde.',
+    two_factor:'O envio está bloqueado por 2FA no bot. O dono precisa ajustar.',
+    auth_failed:'O IMVU recusou as credenciais do bot. O dono precisa conferir a senha.',
+    transfer_failed:'Não consegui enviar o presente agora. Tente novamente mais tarde.',
+    unknown:'Não consegui confirmar o envio. Se o presente não aparecer, fale com o dono e informe o código.'
+  };
+  return m[String(code||'')]||fallback||'Não consegui enviar o presente agora. Tente novamente.';
 }
-function refreshBot(){
-  if(!window.Radar || !Radar.botStatus) return;
-  try{ renderBot(JSON.parse(Radar.botStatus())); }catch(_){}
+function natalSetLoading(text){ natalState.loading=text||''; const d=natalDom(); if(!d.loading) return; d.loading.style.display=text?'flex':'none'; if(d.loadingText&&text) d.loadingText.textContent=text; }
+function natalHideSuccess(){ const d=natalDom(); if(d.success) d.success.style.display='none'; }
+function natalSetError(msg){ natalState.error=msg||''; const d=natalDom(); if(!d.error) return; d.error.textContent=msg||''; d.error.style.display=msg?'block':'none'; if(msg) natalHideSuccess(); }
+function natalSetSuccess(msg,tx){ natalState.error=''; natalState.result={ok:true,message:msg||'Presente enviado!',transactionId:tx||''}; const d=natalDom(); if(d.error) d.error.style.display='none'; if(d.success){ d.success.style.display='block'; if(d.successText) d.successText.textContent=msg||'Presente enviado!'; if(d.successCode) d.successCode.textContent=tx?('Código do envio: '+tx):''; } }
+function natalUpdateButton(){
+  const d=natalDom(); if(!d.btn) return;
+  const busy=natalState.busy;
+  d.btn.disabled=busy||!natalState.selected;
+  d.btn.textContent=busy?'Enviando...':(natalState.selected?'Enviar presente':'Escolha um presente');
+}
+function natalRenderWishlist(){
+  const d=natalDom(); if(!d.wishWrap) return;
+  const w=natalState.wishlist;
+  if(!w){ d.wishWrap.style.display='none'; return; }
+  d.wishWrap.style.display='block';
+  const items=(w.items||[]);
+  if(d.wishTitle) d.wishTitle.textContent='Wishlist de '+(w.displayName||w.username||natalState.lastNick||'');
+  if(d.wishMeta) d.wishMeta.textContent=items.length?(items.length+(items.length===1?' item':' itens')+' de até '+(w.maxCredits||600)+' créditos. Escolha 1.'):('Nenhum item de até '+(w.maxCredits||600)+' créditos na wishlist.');
+  if(d.wish){
+    d.wish.innerHTML=items.map(function(it){
+      const id=String(it.id); const sel=id===String(natalState.selected)?' sel':'';
+      const img=it.image?'<img loading="lazy" referrerpolicy="no-referrer" src="'+esc(it.image)+'" alt="" onerror="this.style.visibility=\'hidden\'">':'<img alt="" style="visibility:hidden">';
+      return '<button type="button" class="natal-item'+sel+'" onclick="natalSelect(\''+esc(id)+'\')">'+img+'<span class="ni"><span class="nn">'+esc(it.name||'Presente')+'</span><span class="np">'+esc(it.price)+' créditos</span></span></button>';
+    }).join('');
+  }
+  natalUpdateButton();
+}
+function natalSelect(id){ natalState.selected=String(id||''); natalSetError(''); natalRenderWishlist(); natalUpdateButton(); }
+function natalRenderView(){
+  const d=natalDom(); if(!d.input) return;
+  if(natalState.lastNick && !d.input.value) d.input.value=natalState.lastNick;
+  natalSetLoading(natalState.loading||'');
+  natalSetError(natalState.error||'');
+  if(natalState.result && natalState.result.ok){ natalSetSuccess(natalState.result.message, natalState.result.transactionId); }
+  natalRenderWishlist();
+  natalUpdateButton();
+}
+function natalOnInput(){
+  const d=natalDom(); const nick=natalClean(d.input&&d.input.value);
+  natalState.lastNick=nick; natalState.wishlist=null; natalState.wishlistNick=''; natalState.selected=''; natalState.result=null;
+  natalSetError(''); natalHideSuccess(); natalSetLoading(''); natalRenderWishlist(); natalUpdateButton();
+  if(natalState.timer) clearTimeout(natalState.timer); natalState.timer=null;
+  if(nick.length>=2){ natalState.timer=setTimeout(function(){ natalState.timer=null; natalLoadWishlist(nick); }, 600); }
+}
+function natalLoadWishlist(nick){
+  const clean=natalClean(nick); if(!clean) return;
+  if(!window.Radar||!Radar.natalWishlist){ natalSetError('Ponte indisponível. Atualize o app.'); return; }
+  natalState.lastNick=clean; natalSetError(''); natalHideSuccess(); natalSetLoading('Lendo a wishlist...'); natalUpdateButton();
+  try{ Radar.natalWishlist(clean); }catch(e){ natalSetLoading(''); natalSetError('Ponte indisponível. Atualize o app.'); }
+}
+function natalSubmit(){
+  const d=natalDom(); const nick=natalClean(d.input&&d.input.value)||natalState.lastNick;
+  if(!nick){ natalSetError('Digite seu nick do IMVU.'); if(d.input) d.input.focus(); return; }
+  if(natalState.busy) return;
+  if(!natalState.wishlist||natalState.wishlistNick!==nick||!natalState.selected){ natalLoadWishlist(nick); return; }
+  if(!window.Radar||!Radar.natalClaim){ natalSetError('Ponte indisponível. Atualize o app.'); return; }
+  natalState.busy=true; natalSetError(''); natalSetLoading('Enviando seu presente...'); natalUpdateButton();
+  try{ Radar.natalClaim(nick, natalState.selected); }catch(e){ natalState.busy=false; natalSetLoading(''); natalSetError('Ponte indisponível. Atualize o app.'); natalUpdateButton(); }
+}
+function natalHandleEvent(e){
+  const kind=e.kind||''; const d=e.data||{};
+  if(kind==='wishlist'){
+    natalSetLoading('');
+    const cur=natalClean((document.getElementById('natalNick')||{}).value);
+    const want=natalState.lastNick||cur;
+    if(d.nick && want && String(d.nick).toLowerCase()!==String(want).toLowerCase()) return;
+    if(d.ok){
+      natalState.wishlist=d; natalState.wishlistNick=d.nick||cur; natalState.selected=(d.items&&d.items[0]&&String(d.items[0].id))||'';
+      natalState.lastNick=natalState.wishlistNick; natalSetError(''); natalHideSuccess(); natalRenderWishlist();
+      if(!d.items||!d.items.length){ natalSetError('Essa conta não tem nenhum presente de até '+(d.maxCredits||600)+' créditos na wishlist. Não dá para enviar.'); natalUpdateButton(); }
+    } else {
+      natalState.wishlist=null; natalState.wishlistNick=''; natalState.selected=''; natalRenderWishlist();
+      natalSetError(d.error||natalErrText(d.code,'Não consegui ler a wishlist agora. Tente novamente em instantes.'));
+    }
+    natalUpdateButton();
+  } else if(kind==='claim'){
+    natalState.busy=false; natalSetLoading('');
+    if(d.ok){
+      const msg=d.message||'Presente enviado!';
+      natalState.wishlist=null; natalState.selected=''; natalState.wishlistNick=''; natalRenderWishlist();
+      natalSetSuccess(msg, d.transactionId||'');
+    } else {
+      let msg=d.error||natalErrText(d.code,'Não consegui enviar o presente agora. Tente novamente.');
+      if(d.code==='unknown'&&d.transactionId) msg+=' '+d.transactionId;
+      natalSetError(msg);
+    }
+    natalUpdateButton();
+  }
 }
 
 let trackNick='';
@@ -293,19 +415,6 @@ function act(a){
   else if(a==='update'){
     load('consultando…','out3');
     try{ Radar.checkUpdate(); }catch(e){ load('bridge indisponivel','out3'); }
-  }
-  else if(a==='botJoin'){
-    const inp=$('#botRoom'); const rid=((inp&&inp.value)||'').trim();
-    const m=$('#botMsg');
-    if(!/^\d+-\d+$/.test(rid)){ if(m) m.textContent='Digite o ID da sala no formato 123456-1'; if(inp) inp.focus(); return; }
-    if(m) m.textContent='entrando na sala '+rid+'…';
-    try{ Radar.botJoin(rid); }catch(e){ if(m) m.textContent='ponte indisponivel'; }
-    setTimeout(refreshBot, 900);
-  }
-  else if(a==='botLeave'){
-    const m=$('#botMsg'); if(m) m.textContent='saindo da sala…';
-    try{ Radar.botLeave(); }catch(_){}
-    setTimeout(refreshBot, 900);
   }
 }
 
@@ -439,8 +548,8 @@ window.__radarEvent = function(e){
     toast(msg);
     const us=document.getElementById('updStatus'); if(us) us.textContent=msg;
   }
-  else if(t==='guardian'){
-    renderBot(e.data||{});
+  else if(t==='natal'){
+    natalHandleEvent(e);
   }
   else if(t==='where'){
     const d=e.data||{}, p=d.profile||{}, rooms=d.rooms||[];
@@ -570,7 +679,6 @@ setInterval(()=>{
   else if(s.reconnecting || s.loggedIn) d.className='dot wait';
   else d.className='dot off';
 }, 4000);
-setInterval(()=>{ if(TAB==='bot') refreshBot(); }, 2500);
 </script>
 </body>
 </html>

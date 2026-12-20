@@ -340,6 +340,26 @@ class ImvuApi {
         return null
     }
 
+    /**
+     * URL da wishlist de um usuario (relations.wishlist do no /user/user-<cid>).
+     * Fallback: /user/user-<cid>/wishlist.
+     */
+    fun userWishlistUrl(cid: String, fast: Boolean = false): String {
+        val fallback = "${Config.API}/user/user-$cid/wishlist"
+        if (cid.isBlank()) return fallback
+        val env = getJson("/user/user-$cid", fast) ?: return fallback
+        val den = env.optJSONObject("denormalized") ?: return fallback
+        val keys = den.keys()
+        while (keys.hasNext()) {
+            val k = keys.next()
+            if (!k.endsWith("/user/user-$cid") && !k.endsWith("user-$cid")) continue
+            val rel = den.optJSONObject(k)?.optJSONObject("relations") ?: continue
+            val url = rel.optString("wishlist", "")
+            if (url.isNotBlank()) return url
+        }
+        return fallback
+    }
+
     /** cid -> username, com cache. Usado pelo roster do IMQ. */
     fun usernameOf(cid: String): String {
         val now = System.currentTimeMillis()

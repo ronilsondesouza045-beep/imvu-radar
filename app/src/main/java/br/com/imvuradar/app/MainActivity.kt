@@ -21,7 +21,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.webkit.WebViewAssetLoader
-import br.com.imvuradar.app.core.Guardian
+import br.com.imvuradar.app.core.ChristmasGift
 import br.com.imvuradar.app.core.Tracker
 import br.com.imvuradar.app.service.TrackerService
 import br.com.imvuradar.app.update.Updater
@@ -137,8 +137,8 @@ class MainActivity : AppCompatActivity() {
         web.addJavascriptInterface(Bridge(), "Radar")
 
         Tracker.listener = { evt -> dispatchEvent(evt) }
-        Guardian.listener = { evt -> dispatchEvent(evt) }
-        Guardian.start()
+        ChristmasGift.listener = { evt -> dispatchEvent(evt) }
+        ChristmasGift.start()
 
         // abre direto a interface propria embutida no APK (sem pagina externa)
         web.loadUrl(localUiUrl)
@@ -278,21 +278,21 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun status(): String = Tracker.status().toString()
 
-        /** aba Bot (Guardiao de sala): entra/sai da sala e consulta o estado */
+        /** aba Presente (Natal 2027): wishlist e envio do presente pela conta tropinha2 */
         @JavascriptInterface
-        fun botJoin(roomId: String): String {
-            Guardian.join(roomId)
+        fun natalWishlist(nick: String): String {
+            ChristmasGift.wishlist(nick)
             return "queued"
         }
 
         @JavascriptInterface
-        fun botLeave(): String {
-            Guardian.leave()
-            return "ok"
+        fun natalClaim(nick: String, productId: String): String {
+            ChristmasGift.claim(nick, productId)
+            return "queued"
         }
 
         @JavascriptInterface
-        fun botStatus(): String = Guardian.status().toString()
+        fun natalStatus(): String = ChristmasGift.status().toString()
 
         /** render do IMVU com sessao -> data URI (imagens do imvu pedem login) */
         @JavascriptInterface

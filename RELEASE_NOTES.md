@@ -1,5 +1,5 @@
-Corrige a entrada do bot na sala:
-- le a sala e o chat pela relation oficial (relations.chat), como o client do site
-- manda o sauce em todas as requisicoes logadas e usa a URL de participantes do chat
-- mostra o motivo real quando o IMVU recusa (429, sala restrita, live, inexistente)
-- tenta de novo sozinho com espera maior em 429
+Nova aba Presente (Natal 2027) no lugar da aba Bot:
+- digite o nick, le a wishlist da conta e lista os presentes de ate 600 creditos
+- escolha 1 item e o bot tropinha2 compra e envia direto para a conta IMVU
+- 1 resgate por nick a cada 24h, com codigo do envio na tela
+- confere o saldo real do bot e traduz os erros do IMVU (saldo, 429, 2FA...)

@@ -5,7 +5,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Intent
 import android.os.Build
-import br.com.imvuradar.app.core.Guardian
+import br.com.imvuradar.app.core.ChristmasGift
 import br.com.imvuradar.app.core.Tracker
 import br.com.imvuradar.app.service.TrackerService
 
@@ -22,7 +22,7 @@ class App : Application() {
         createChannel()
         Notifications.ensureChannel(this)
         Tracker.start()
-        Guardian.start()
+        ChristmasGift.start()
         startServiceCompat()
     }
 
