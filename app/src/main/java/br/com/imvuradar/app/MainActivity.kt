@@ -36,6 +36,9 @@ class MainActivity : AppCompatActivity() {
     private val pendingEvents = ArrayList<JSONObject>()
     @Volatile private var pageReady = false
 
+    // Interface propria do app, embutida no APK (assets/web). Nao carrega site externo.
+    private val localUiUrl = "https://appassets.androidplatform.net/assets/web/index.html"
+
     private val notifPerm = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
     /**
@@ -90,7 +93,8 @@ class MainActivity : AppCompatActivity() {
             javaScriptEnabled = true
             domStorageEnabled = true
             mediaPlaybackRequiresUserGesture = false
-            cacheMode = android.webkit.WebSettings.LOAD_DEFAULT
+            // assets locais: sem cache velho entre atualizacoes do APK
+            cacheMode = android.webkit.WebSettings.LOAD_NO_CACHE
             userAgentString = Config.UA
         }
         web.webViewClient = object : WebViewClient() {
@@ -112,7 +116,7 @@ class MainActivity : AppCompatActivity() {
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
                 if (request.isForMainFrame) {
                     try {
-                        view.loadUrl("https://appassets.androidplatform.net/assets/web/index.html")
+                        view.loadUrl(localUiUrl)
                     } catch (_: Exception) {
                     }
                 }
@@ -122,7 +126,8 @@ class MainActivity : AppCompatActivity() {
 
         Tracker.listener = { evt -> dispatchEvent(evt) }
 
-        web.loadUrl(Config.SITE_URL)
+        // abre direto a interface do APK (sem Vercel/site externo)
+        web.loadUrl(localUiUrl)
 
         askNotifications()
         askBatteryExemption()
