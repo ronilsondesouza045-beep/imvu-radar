@@ -98,8 +98,19 @@ class MainActivity : AppCompatActivity() {
             userAgentString = Config.UA
         }
         web.webViewClient = object : WebViewClient() {
-            override fun shouldInterceptRequest(view: WebView, req: WebResourceRequest): WebResourceResponse? =
-                loader.shouldInterceptRequest(req.url)
+            override fun shouldInterceptRequest(view: WebView, req: WebResourceRequest): WebResourceResponse? {
+                val local = loader.shouldInterceptRequest(req.url)
+                if (local != null) return local
+                // So os arquivos internos do APK podem virar pagina/documento.
+                // Imagens/recursos externos continuam passando; navegacao externa nunca.
+                if (req.isForMainFrame) {
+                    return WebResourceResponse(
+                        "text/plain", "utf-8", 403, "Bloqueado",
+                        emptyMap(), java.io.ByteArrayInputStream(ByteArray(0))
+                    )
+                }
+                return null
+            }
 
             override fun shouldOverrideUrlLoading(view: WebView, req: WebResourceRequest): Boolean = true
 
@@ -126,7 +137,7 @@ class MainActivity : AppCompatActivity() {
 
         Tracker.listener = { evt -> dispatchEvent(evt) }
 
-        // abre direto a interface do APK (sem Vercel/site externo)
+        // abre direto a interface propria embutida no APK (sem pagina externa)
         web.loadUrl(localUiUrl)
 
         askNotifications()

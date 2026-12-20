@@ -197,7 +197,8 @@ function act(a){
     try{
       const s=JSON.parse(Radar.status());
       const o=out('out3');
-      if(o) o.innerHTML='<div class="mono" style="font-size:12.5px;line-height:1.7">conectado: '+(s.loggedIn?'sim':'nao')+
+      if(o) o.innerHTML='<div class="mono" style="font-size:12.5px;line-height:1.7">versão: '+esc(s.version||'-')+
+        '<br>conectado: '+(s.loggedIn?'sim':'nao')+
         '<br>canal IMQ: '+(s.imq?'ativo':'reconectando')+
         '<br>alvo: '+esc(s.targetNick||'-')+
         '<br>sala: '+esc(s.room||'-')+' '+esc(s.roomName||'')+

@@ -1,6 +1,7 @@
 package br.com.imvuradar.app.core
 
 import br.com.imvuradar.app.App
+import br.com.imvuradar.app.BuildConfig
 import br.com.imvuradar.app.Config
 import br.com.imvuradar.app.Notifications
 import br.com.imvuradar.app.SecureStore
@@ -804,6 +805,7 @@ object Tracker {
 
     fun status(): JSONObject {
         return JSONObject()
+            .put("version", BuildConfig.VERSION_NAME)
             .put("loggedIn", api.loggedIn)
             .put("imq", imq.connected)
             .put("reconnecting", reconnecting)
