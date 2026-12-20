@@ -87,6 +87,8 @@ padding:calc(var(--sat) + 1rem) calc(var(--sar) + 1rem) calc(var(--sab) + 1rem) 
 .modal.on{display:flex}
 .sheet{background:linear-gradient(180deg,#131b2e,#090d17);border:1px solid var(--line2);border-radius:1.125rem;padding:1.125rem;max-width:32.5rem;width:100%;max-height:88vh;max-height:88dvh;overflow:auto}
 .sheet img{width:100%;border-radius:.75rem;margin-top:.625rem;background:#060a11}
+.relnotes{background:rgba(124,92,255,.08);border:1px solid var(--line2);border-radius:.75rem;padding:.75rem .875rem;margin:0 0 .875rem;font-size:.8125rem;line-height:1.55;color:#d6e0ff}
+.relnotes b{display:block;margin-bottom:.375rem;font-size:.6875rem;letter-spacing:.05rem;text-transform:uppercase;color:var(--acc2)}
 @media (min-width:900px){
   :root{--maxW:980px;--edge:24px}
   main{padding-left:calc(24px + var(--sal));padding-right:calc(24px + var(--sar));padding-bottom:calc(var(--sab) + 5.75rem)}
@@ -310,10 +312,19 @@ function toast(msg){
   el._t=setTimeout(function(){ el.style.opacity='0'; }, 4500);
 }
 
+function notesHtml(notes){
+  let t=notes;
+  if(Array.isArray(t)) t=t.join('\n');
+  if(t && typeof t==='object') t=(t.value||t.body||'');
+  t=String(t==null?'':t).trim();
+  if(!t) return '';
+  return '<div class="relnotes"><b>O que foi corrigido</b><div>'+esc(t).replace(/\r?\n/g,'<br>')+'</div></div>';
+}
 function showUpdate(d){
   if(!d || !d.update) return;
   $('#sheet').innerHTML='<h3 style="margin:0 0 6px">Atualização disponível</h3>'+
     '<p class="sub">versão '+esc(d.versionCode)+'</p>'+
+    notesHtml(d.notes)+
     '<div id="updStatus" class="muted" style="font-size:12px;margin-bottom:10px"></div>'+
     '<button onclick="Radar.installUpdate(\''+esc(d.url)+'\')">Baixar e instalar</button>';
   $('#modal').classList.add('on');
@@ -430,8 +441,8 @@ window.__radarEvent = function(e){
     showUpdate(d);
     const o=out('out3');
     if(o){
-      if(d.update) o.innerHTML='<div class="tag on">ATUALIZAÇÃO DISPONÍVEL</div><div class="muted" style="margin:8px 0;font-size:13px">versão '+esc(d.versionCode)+'</div><button onclick="Radar.installUpdate(\''+esc(d.url)+'\')">Baixar e instalar</button>';
-      else if(d.ok) o.innerHTML='<div class="muted" style="font-size:13px">você já está na última versão</div>';
+      if(d.update) o.innerHTML='<div class="tag on">ATUALIZAÇÃO DISPONÍVEL</div><div class="muted" style="margin:8px 0;font-size:13px">versão '+esc(d.versionCode)+'</div>'+notesHtml(d.notes)+'<button onclick="Radar.installUpdate(\''+esc(d.url)+'\')">Baixar e instalar</button>';
+      else if(d.ok) o.innerHTML='<div class="muted" style="font-size:13px;margin-bottom:8px">você já está na última versão</div>'+notesHtml(d.notes);
       else o.innerHTML='<div class="muted" style="font-size:13px">sem novidades: '+esc(d.error||'')+'</div>';
     }
   }

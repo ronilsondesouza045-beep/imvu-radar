@@ -5,6 +5,8 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.view.View
 import android.webkit.JavascriptInterface
@@ -20,6 +22,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.webkit.WebViewAssetLoader
 import br.com.imvuradar.app.core.Tracker
+import br.com.imvuradar.app.service.TrackerService
 import br.com.imvuradar.app.update.Updater
 import org.json.JSONObject
 import java.io.File
@@ -29,7 +32,48 @@ class MainActivity : AppCompatActivity() {
     private lateinit var web: WebView
     private var pendingApk: File? = null
 
+    private val ui = Handler(Looper.getMainLooper())
+    private val pendingEvents = ArrayList<JSONObject>()
+    @Volatile private var pageReady = false
+
     private val notifPerm = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
+    /**
+     * Eventos (update, track_*, log...) podem chegar antes da pagina terminar de
+     * carregar. Ficam numa fila curta e sao entregues assim que a pagina fica
+     * pronta - garante o aviso de atualizacao (com o que foi corrigido) na tela.
+     */
+    private fun dispatchEvent(evt: JSONObject) {
+        ui.post {
+            if (!pageReady) {
+                synchronized(pendingEvents) {
+                    if (pendingEvents.size >= 60) pendingEvents.removeAt(0)
+                    pendingEvents.add(evt)
+                }
+                return@post
+            }
+            evalEvent(evt)
+        }
+    }
+
+    private fun evalEvent(evt: JSONObject) {
+        try {
+            web.evaluateJavascript("window.__radarEvent && window.__radarEvent($evt)", null)
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun flushEvents() {
+        ui.post {
+            pageReady = true
+            val copy = synchronized(pendingEvents) {
+                val c = ArrayList(pendingEvents)
+                pendingEvents.clear()
+                c
+            }
+            for (e in copy) evalEvent(e)
+        }
+    }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -55,6 +99,16 @@ class MainActivity : AppCompatActivity() {
 
             override fun shouldOverrideUrlLoading(view: WebView, req: WebResourceRequest): Boolean = true
 
+            override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+                pageReady = false
+                super.onPageStarted(view, url, favicon)
+            }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                super.onPageFinished(view, url)
+                flushEvents()
+            }
+
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
                 if (request.isForMainFrame) {
                     try {
@@ -66,37 +120,24 @@ class MainActivity : AppCompatActivity() {
         }
         web.addJavascriptInterface(Bridge(), "Radar")
 
-        Tracker.listener = { evt ->
-            runOnUiThread {
-                try {
-                    web.evaluateJavascript("window.__radarEvent && window.__radarEvent(${evt})", null)
-                } catch (_: Exception) {
-                }
-            }
-        }
+        Tracker.listener = { evt -> dispatchEvent(evt) }
 
         web.loadUrl(Config.SITE_URL)
 
         askNotifications()
         askBatteryExemption()
 
-        // auto-update: consulta a release mais nova no launch
+        // auto-update: consulta a release mais nova no launch (respeita a fila da pagina)
         Updater.check(this) { res ->
-            runOnUiThread {
-                try {
-                    web.evaluateJavascript(
-                        "window.__radarEvent && window.__radarEvent({type:'update',data:$res})",
-                        null
-                    )
-                } catch (_: Exception) {
-                }
-            }
+            dispatchEvent(JSONObject().put("type", "update").put("data", res))
         }
     }
 
     override fun onResume() {
         super.onResume()
         Tracker.start()
+        // app em primeiro plano: rearma o servico (Android 15+ pode ter parado o FGS)
+        TrackerService.start(this)
         // voltou da tela de "instalar apps desconhecidos": instala o APK baixado
         val apk = pendingApk
         if (apk != null && apk.exists() &&
@@ -178,10 +219,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun pushToast(msg: String) {
-        try {
-            web.evaluateJavascript("window.__radarEvent && window.__radarEvent({type:'log',msg:'${msg.replace("'", "")}'})", null)
-        } catch (_: Exception) {
-        }
+        dispatchEvent(JSONObject().put("type", "log").put("msg", msg))
     }
 
     inner class Bridge {
@@ -256,9 +294,7 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun checkUpdate(): String {
             Updater.check(this@MainActivity) { res ->
-                runOnUiThread {
-                    web.evaluateJavascript("window.__radarEvent && window.__radarEvent({type:'update',data:${res}})", null)
-                }
+                dispatchEvent(JSONObject().put("type", "update").put("data", res))
             }
             return "checking"
         }

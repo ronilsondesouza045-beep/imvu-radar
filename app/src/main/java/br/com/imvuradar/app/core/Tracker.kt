@@ -236,6 +236,9 @@ object Tracker {
             emit(JSONObject().put("type", "track_start").put("target", personJson(p)))
             emit(JSONObject().put("type", "track_status").put("msg", "sync inicial (HTTP)..."))
 
+            // publicas: comeca JA em thread propria, sem esperar o sync privado/HTTP
+            PublicWatch.start(p.cid, p.username) { evt -> onPublicHit(evt) }
+
             // SYNC INICIAL IMEDIATO: le o estado ATUAL por HTTP, sem esperar WebSocket
             val init = initialSync(p)
             if (init != null && probeGen.get() == gen && targetCid == p.cid) {
@@ -247,9 +250,6 @@ object Tracker {
 
             // probe roda na MESMA conexao IMQ e em thread propria: nunca segura o pool
             startProbeLoop(p.cid, gen)
-
-            // publicas: thread paralela (aditiva, nao interfere no fluxo privado/IMQ)
-            PublicWatch.start(p.cid, p.username) { evt -> onPublicHit(evt) }
 
             // fonte extra: salas privadas que o indice do catvu ja conhece
             pool.submit {
@@ -280,9 +280,11 @@ object Tracker {
             }
 
             // salas proprias do alvo: varredura lenta, so se ainda nao achou
-            if (currentRoom == null) {
+            // (nem pelo IMQ/privado, nem pela varredura publica) - evita 240 req pesadas
+            // competindo com a deteccao em rede lenta
+            if (currentRoom == null && lastPublic == null) {
                 try { hits.addAll(api.findAllInOwnRooms(p.cid, 120)) } catch (_: Exception) { }
-                if (currentRoom == null && hits.isNotEmpty()) {
+                if (currentRoom == null && lastPublic == null && hits.isNotEmpty()) {
                     setCurrentRoom(hits.first().first, hits.first().second, "roster")
                 }
             }

@@ -73,7 +73,7 @@ object Updater {
                         val rel = JSONObject(body)
                         out.put("ok", true)
                         out.put("tag", rel.optString("tag_name"))
-                        out.put("notes", rel.optString("body").take(400))
+                        out.put("notes", rel.optString("body").take(1500))
                         var best: JSONObject? = null
                         var bestCode = BuildConfig.VERSION_CODE
                         val assets = rel.optJSONArray("assets") ?: org.json.JSONArray()

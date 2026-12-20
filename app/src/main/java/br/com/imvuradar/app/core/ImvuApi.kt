@@ -1,12 +1,14 @@
 package br.com.imvuradar.app.core
 
 import br.com.imvuradar.app.Config
+import okhttp3.Dispatcher
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 data class Person(
@@ -35,27 +37,41 @@ data class RoomHint(
  */
 class ImvuApi {
 
+    // pool com folga: a varredura paralela de salas nao pode enfileirar atras do resto
+    private val dispatcher = Dispatcher().apply {
+        maxRequests = 96
+        maxRequestsPerHost = 24
+    }
+
     val http: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(20, TimeUnit.SECONDS)
+        .dispatcher(dispatcher)
+        .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(25, TimeUnit.SECONDS)
         .callTimeout(40, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
         .build()
 
-    private val cookies = LinkedHashMap<String, String>()
+    // varredura de salas: timeouts curtos p/ nao segurar a fila em rede lenta/IPv6
+    private val fastHttp: OkHttpClient = http.newBuilder()
+        .connectTimeout(4, TimeUnit.SECONDS)
+        .readTimeout(10, TimeUnit.SECONDS)
+        .callTimeout(12, TimeUnit.SECONDS)
+        .build()
 
-    var sauce: String = ""
-    var cid: String = ""
-    var sessionId: String = ""
-    var displayName: String = ""
-    var lastError: String = ""
-    var loggedIn: Boolean = false
+    private val cookies = ConcurrentHashMap<String, String>()
+
+    @Volatile var sauce: String = ""
+    @Volatile var cid: String = ""
+    @Volatile var sessionId: String = ""
+    @Volatile var displayName: String = ""
+    @Volatile var lastError: String = ""
+    @Volatile var loggedIn: Boolean = false
 
     private val jsonType = "application/json; charset=utf-8".toMediaType()
-    private val _rosterCache = HashMap<String, Pair<Long, List<Person>>>()
-    private val _userCache = HashMap<String, Pair<Long, String>>()
-    private val _roomNames = HashMap<String, String>()
-    private var _friendsCache: Pair<Long, Set<String>>? = null
+    private val _rosterCache = ConcurrentHashMap<String, Pair<Long, List<Person>>>()
+    private val _userCache = ConcurrentHashMap<String, Pair<Long, String>>()
+    private val _roomNames = ConcurrentHashMap<String, String>()
+    @Volatile private var _friendsCache: Pair<Long, Set<String>>? = null
 
     fun cacheRoomName(rid: String, name: String) {
         if (rid.isNotEmpty() && name.isNotEmpty()) _roomNames[rid] = name
@@ -77,7 +93,8 @@ class ImvuApi {
         path: String,
         method: String = "GET",
         body: String? = null,
-        withSauce: Boolean = false
+        withSauce: Boolean = false,
+        fast: Boolean = false
     ): Pair<Int, String>? {
         return try {
             val b = Request.Builder().url(Config.API + path)
@@ -94,7 +111,7 @@ class ImvuApi {
                 "PUT" -> b.put((body ?: "{}").toRequestBody(jsonType))
                 else -> b.get()
             }
-            http.newCall(b.build()).execute().use { resp ->
+            (if (fast) fastHttp else http).newCall(b.build()).execute().use { resp ->
                 applyCookies(resp)
                 resp.code to (resp.body?.string() ?: "")
             }
@@ -104,8 +121,8 @@ class ImvuApi {
         }
     }
 
-    fun getJson(path: String): JSONObject? {
-        val r = raw(path) ?: return null
+    fun getJson(path: String, fast: Boolean = false): JSONObject? {
+        val r = raw(path, fast = fast) ?: return null
         if (r.first !in 200..299) return null
         return try { JSONObject(r.second) } catch (e: Exception) { null }
     }
@@ -231,8 +248,8 @@ class ImvuApi {
     }
 
     // ---------------- salas ----------------
-    fun roomListRooms(listId: String): List<String> {
-        val env = getJson("/room_list/room_list-$cid-$listId/rooms") ?: return emptyList()
+    fun roomListRooms(listId: String, fast: Boolean = false): List<String> {
+        val env = getJson("/room_list/room_list-$cid-$listId/rooms", fast) ?: return emptyList()
         val den = env.optJSONObject("denormalized") ?: return emptyList()
         val out = mutableListOf<String>()
         val keys = den.keys()
@@ -256,14 +273,14 @@ class ImvuApi {
     /** callback disparado a cada roster lido (o Tracker usa pra alimentar o indice) */
     var onRoster: ((String, List<String>) -> Unit)? = null
 
-    fun roster(rid: String, ttl: Int = 0): List<Person> {
+    fun roster(rid: String, ttl: Int = 0, fast: Boolean = false): List<Person> {
         val c = if (ttl > 0) _rosterCache.get(rid) else null
         if (c != null && (System.currentTimeMillis() - c.first) < 12_000) {
             onRoster?.invoke(rid, c.second.map { it.cid })
             return c.second
         }
         val people = mutableListOf<Person>()
-        val j = getJson("/chat/chat-$rid/participants")
+        val j = getJson("/chat/chat-$rid/participants", fast)
         if (j != null) {
             val den = j.optJSONObject("denormalized")
             if (den != null) {
@@ -301,8 +318,8 @@ class ImvuApi {
         return people
     }
 
-    fun roomMeta(rid: String): JSONObject? {
-        val r = raw("/room/room-$rid")
+    fun roomMeta(rid: String, fast: Boolean = false): JSONObject? {
+        val r = raw("/room/room-$rid", fast = fast)
         if (r == null) return null
         if (r.first !in 200..299) {
             // 403 ROOM_NODE-047 = conteudo restrito (sala VIP / pessoal): so a conta dono enxerga
@@ -331,8 +348,8 @@ class ImvuApi {
         return null
     }
 
-    fun roomJson(rid: String): JSONObject {
-        val m = roomMeta(rid) ?: JSONObject()
+    fun roomJson(rid: String, fast: Boolean = false): JSONObject {
+        val m = roomMeta(rid, fast) ?: JSONObject()
         val out = JSONObject()
         out.put("roomId", rid)
         out.put("restricted", m.optBoolean("restricted", false))

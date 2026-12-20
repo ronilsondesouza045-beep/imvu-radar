@@ -53,8 +53,14 @@ class RoomIndex(ctx: Context) {
         }
     }
 
-    /** atualiza o mapa com o roster lido de uma sala */
+    /**
+     * Atualiza o mapa com o roster lido de uma sala.
+     * Sincronizado: a varredura paralela de salas chama isto de varias threads.
+     * Roster identico ao ultimo visto nao mexe no indice nem regrava o arquivo.
+     */
+    @Synchronized
     fun updateRoom(rid: String, members: List<String>) {
+        if (roomMembers[rid] == members) return
         roomMembers[rid] = members
         for (cid in index.keys.toList()) {
             if (cid !in members) index[cid]?.remove(rid)
@@ -66,16 +72,21 @@ class RoomIndex(ctx: Context) {
     }
 
     /** salas onde o cid esta (pelo indice) */
+    @Synchronized
     fun roomsOf(cid: String): List<String> = index[cid]?.toList() ?: emptyList()
 
     /** todas as salas conhecidas */
+    @Synchronized
     fun knownRooms(): List<String> = roomMembers.keys.toList()
 
     /** pessoas conhecidas (para varredura em 1 salto) */
+    @Synchronized
     fun knownCids(): List<String> = index.keys.toList()
 
+    @Synchronized
     fun memberCount(rid: String): Int = roomMembers[rid]?.size ?: 0
 
+    @Synchronized
     fun clear() {
         index.clear(); roomMembers.clear(); save()
     }
