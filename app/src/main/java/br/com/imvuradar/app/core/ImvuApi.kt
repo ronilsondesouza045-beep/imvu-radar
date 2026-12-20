@@ -20,7 +20,16 @@ data class Person(
     val isVip: Boolean = false,
     val isAp: Boolean = false,
     val online: Boolean = false,
-    val portrait: String = ""
+    val portrait: String = "",
+    val gender: String = ""
+)
+
+/** dados do chat de uma sala (fila IMQ das mensagens + mount) */
+data class ChatInfo(
+    val imqQueue: String,
+    val messagesMount: String,
+    val realtimeId: String,
+    val participantsQueue: String
 )
 
 /** sala atual de um amigo, ja com o no da sala denormalizado na lista do IMVU */
@@ -110,7 +119,7 @@ class ImvuApi {
         fast: Boolean = false
     ): Pair<Int, String>? {
         return try {
-            val b = Request.Builder().url(Config.API + path)
+            val b = Request.Builder().url(if (path.startsWith("http")) path else Config.API + path)
             b.header("User-Agent", Config.UA)
             b.header("Accept", "application/json")
             if (cookies.isNotEmpty()) b.header("Cookie", cookieHeader())
@@ -245,7 +254,8 @@ class ImvuApi {
                 isVip = d.optBoolean("is_vip"),
                 isAp = d.optBoolean("is_ap"),
                 online = d.optBoolean("online"),
-                portrait = d.optString("avatar_portrait_image", "")
+                portrait = d.optString("avatar_portrait_image", ""),
+                gender = d.optString("gender", "")
             )
             if (p.username.lowercase() == wanted) return p
             if (fallback == null) fallback = p
@@ -296,6 +306,32 @@ class ImvuApi {
         val env = getJson("/presence/presence-$cid") ?: return false
         val n = firstNode(env) ?: return false
         return n.optJSONObject("data")?.optBoolean("online") ?: false
+    }
+
+    /** perfil de um cid (nome, display, genero, avatar) */
+    fun resolveCid(cid: String, fast: Boolean = false): Person? {
+        if (cid.isBlank()) return null
+        val env = getJson("/user/user-$cid", fast) ?: return null
+        val den = env.optJSONObject("denormalized") ?: return null
+        val keys = den.keys()
+        while (keys.hasNext()) {
+            val k = keys.next()
+            if (!k.endsWith("/user/user-$cid") && !k.endsWith("user-$cid")) continue
+            val d = den.optJSONObject(k)?.optJSONObject("data") ?: continue
+            return Person(
+                cid = cid,
+                username = d.optString("username", cid),
+                displayName = d.optString("display_name", d.optString("username", cid)),
+                avatar = d.optString("thumbnail_url", d.optString("avatar_image", "")),
+                render = d.optString("avatar_image", ""),
+                isVip = d.optBoolean("is_vip"),
+                isAp = d.optBoolean("is_ap"),
+                online = d.optBoolean("online"),
+                portrait = d.optString("avatar_portrait_image", ""),
+                gender = d.optString("gender", "")
+            )
+        }
+        return null
     }
 
     /** cid -> username, com cache. Usado pelo roster do IMQ. */
@@ -457,7 +493,8 @@ class ImvuApi {
                             isVip = d.optBoolean("is_vip"),
                             isAp = d.optBoolean("is_ap"),
                             online = d.optBoolean("online"),
-                            portrait = d.optString("avatar_portrait_image", "")
+                            portrait = d.optString("avatar_portrait_image", ""),
+                            gender = d.optString("gender", "")
                         )
                     )
                 }
@@ -539,6 +576,56 @@ class ImvuApi {
         val body = JSONObject().put("id", "${Config.API}/user/user-$cid").toString()
         val r = raw("/chat/chat-$rid/participants", "POST", body, withSauce = true) ?: return 0
         return r.first
+    }
+
+    /**
+     * Chat de uma sala: fila IMQ das mensagens, mount e id usado no payload.
+     * GET /chat/chat-<rid> -> data.imq_queue ("/chat/1625689293"), data.imq_messages_mount ("messages").
+     */
+    fun chatInfo(rid: String, fast: Boolean = false): ChatInfo? {
+        val env = getJson("/chat/chat-$rid", fast) ?: return null
+        val den = env.optJSONObject("denormalized") ?: return null
+        val keys = den.keys()
+        while (keys.hasNext()) {
+            val k = keys.next()
+            val d = den.optJSONObject(k)?.optJSONObject("data") ?: continue
+            val queue = d.optString("imq_queue", "")
+            if (queue.isEmpty()) continue
+            return ChatInfo(
+                imqQueue = queue,
+                messagesMount = d.optString("imq_messages_mount", "").ifBlank { "messages" },
+                realtimeId = queue.substringAfterLast('/'),
+                participantsQueue = "inv:/chat/chat-$rid"
+            )
+        }
+        return null
+    }
+
+    /** entra no chat como a conta logada; devolve (http, participantUrl, mensagem de erro) */
+    fun enterChat(rid: String): Triple<Int, String, String> {
+        val body = JSONObject().put("id", "${Config.API}/user/user-$cid").toString()
+        val r = raw("/chat/chat-$rid/participants", "POST", body, withSauce = true) ?: return Triple(0, "", "falha de rede")
+        var pid = ""
+        var msg = ""
+        try {
+            val j = JSONObject(r.second)
+            pid = j.optString("id", "")
+            msg = j.optString("message", j.optString("error", ""))
+        } catch (_: Exception) {
+        }
+        return Triple(r.first, pid, msg)
+    }
+
+    /** renova a presenca no chat (POST {} no participantUrl) */
+    fun participantKeepAlive(url: String): Int {
+        if (url.isBlank()) return 0
+        return raw(url, "POST", "{}", withSauce = true)?.first ?: 0
+    }
+
+    /** sai do chat (DELETE no participantUrl) */
+    fun participantLeave(url: String): Int {
+        if (url.isBlank()) return 0
+        return raw(url, "DELETE", null, withSauce = true)?.first ?: 0
     }
 
     fun leaveRoom(rid: String): Int {

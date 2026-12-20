@@ -16,6 +16,7 @@ import androidx.core.app.NotificationCompat
 import br.com.imvuradar.app.App
 import br.com.imvuradar.app.Config
 import br.com.imvuradar.app.R
+import br.com.imvuradar.app.core.Guardian
 import br.com.imvuradar.app.core.Tracker
 import org.json.JSONObject
 import java.util.Locale
@@ -92,6 +93,7 @@ class TrackerService : Service() {
         super.onCreate()
         startForegroundCompat()
         Tracker.start()
+        Guardian.start()
         schedule(this)
         iniciarTts()
         Tracker.speaker = voz
@@ -132,6 +134,7 @@ class TrackerService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         startForegroundCompat()
         Tracker.start()
+        Guardian.start()
         schedule(this)
         Tracker.speaker = voz
         return START_STICKY

@@ -160,6 +160,42 @@ object PublicWatch {
         gen.incrementAndGet()
     }
 
+    /**
+     * Busca pontual usada pelos comandos do bot (!localizar / !vigiar):
+     * mesma cascata do PublicWatch (indice -> current_room -> amigos -> diretorios).
+     * Devolve a sala publica achada como JSON, ou null.
+     */
+    fun locateNow(targetCid: String, nick: String, withDirectories: Boolean = true): JSONObject? {
+        val api = Tracker.api
+        val myGen = gen.get()
+        val hit = tryIndex(api, targetCid, nick, myGen)
+            ?: tryRelation(api, targetCid, myGen)
+            ?: tryTargetFriends(api, targetCid, myGen)
+            ?: (if (withDirectories) scanDirectories(api, targetCid, myGen) else null)
+            ?: return null
+        val meta = hit.meta
+        val people = JSONArray()
+        val ppl = hit.people
+        for (p in ppl) {
+            people.put(
+                JSONObject()
+                    .put("cid", p.cid)
+                    .put("username", p.username)
+                    .put("display_name", p.displayName)
+            )
+        }
+        return JSONObject()
+            .put("roomId", hit.rid)
+            .put("name", meta.optString("name").ifBlank { hit.rid })
+            .put("privacy", meta.optString("privacy", "public"))
+            .put("occupancy", if (ppl.isNotEmpty()) ppl.size else meta.optInt("occupancy", 0))
+            .put("capacity", meta.optInt("capacity", 0))
+            .put("owner", meta.optString("owner", ""))
+            .put("restricted", meta.optBoolean("restricted", false))
+            .put("people", people)
+            .put("ts", System.currentTimeMillis())
+    }
+
     // ---------------- tiers ----------------
 
     private fun isPrivateOrRestricted(meta: JSONObject): Boolean =

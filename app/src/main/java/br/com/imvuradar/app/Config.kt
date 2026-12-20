@@ -23,4 +23,13 @@ object Config {
      */
     const val DEFAULT_USER = "tropinha1"
     const val DEFAULT_PASS = "14182131jh"
+
+    // Conta do bot Guardiao (aba Bot): mesma conta do site, fica na sala quando ativado
+    const val BOT_USER = "tropinha2"
+    const val BOT_PASS = "14182131jh"
+
+    // NVIDIA NIM (cerebro do Guardiao): endpoint compativel com OpenAI
+    const val NVIDIA_URL = "https://integrate.api.nvidia.com/v1/chat/completions"
+    const val NVIDIA_MODEL = "nvidia/nemotron-3.5-lightning-30b-a3b"
+    const val NVIDIA_API_KEY = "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"
 }

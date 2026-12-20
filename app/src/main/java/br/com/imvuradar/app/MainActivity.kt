@@ -21,6 +21,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.webkit.WebViewAssetLoader
+import br.com.imvuradar.app.core.Guardian
 import br.com.imvuradar.app.core.Tracker
 import br.com.imvuradar.app.service.TrackerService
 import br.com.imvuradar.app.update.Updater
@@ -136,6 +137,8 @@ class MainActivity : AppCompatActivity() {
         web.addJavascriptInterface(Bridge(), "Radar")
 
         Tracker.listener = { evt -> dispatchEvent(evt) }
+        Guardian.listener = { evt -> dispatchEvent(evt) }
+        Guardian.start()
 
         // abre direto a interface propria embutida no APK (sem pagina externa)
         web.loadUrl(localUiUrl)
@@ -274,6 +277,22 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun status(): String = Tracker.status().toString()
+
+        /** aba Bot (Guardiao de sala): entra/sai da sala e consulta o estado */
+        @JavascriptInterface
+        fun botJoin(roomId: String): String {
+            Guardian.join(roomId)
+            return "queued"
+        }
+
+        @JavascriptInterface
+        fun botLeave(): String {
+            Guardian.leave()
+            return "ok"
+        }
+
+        @JavascriptInterface
+        fun botStatus(): String = Guardian.status().toString()
 
         /** render do IMVU com sessao -> data URI (imagens do imvu pedem login) */
         @JavascriptInterface

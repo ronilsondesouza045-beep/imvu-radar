@@ -57,6 +57,7 @@ class ImqClient(private val onEvent: (JSONObject) -> Unit) {
     private val targetQueues = LinkedHashSet<String>()
     private val extraQueues = LinkedHashSet<String>()
 
+    @Synchronized
     private fun nextOp(): Int {
         opId++
         return opId
@@ -98,12 +99,46 @@ class ImqClient(private val onEvent: (JSONObject) -> Unit) {
     /** assina a sala atual (publica ou privada, de qualquer dono) */
     fun subscribeRoom(roomId: String) {
         if (roomId.isBlank()) return
-        extraQueues.add("inv:/chat/chat-$roomId")
+        synchronized(extraQueues) { extraQueues.add("inv:/chat/chat-$roomId") }
         if (authed) sendQueues(listOf("inv:/chat/chat-$roomId"))
     }
 
+    /** assina uma fila qualquer do IMQ (ex: /chat/<canal> do chat da sala) */
+    fun subscribeQueue(queueName: String) {
+        if (queueName.isBlank()) return
+        synchronized(extraQueues) { extraQueues.add(queueName) }
+        if (authed) sendQueues(listOf(queueName))
+    }
+
+    /** envia mensagem num mount de fila (ex: /chat/<canal> + messages do chat) */
+    fun sendQueueMessage(queue: String, mount: String, message: String, cb: ((Int) -> Unit)? = null) {
+        if (!connected || !authed) {
+            cb?.invoke(-1)
+            return
+        }
+        val op = nextOp()
+        if (cb != null) pending[op] = cb
+        val frame = try {
+            JSONObject()
+                .put("record", "msg_c2g_send_message")
+                .put("queue", queue)
+                .put("mount", mount)
+                .put("message", b64(message))
+                .put("op_id", op)
+        } catch (_: Exception) {
+            pending.remove(op)
+            cb?.invoke(-1)
+            return
+        }
+        val ok = try { ws?.send(frame.toString()) ?: false } catch (_: Exception) { false }
+        if (!ok) {
+            pending.remove(op)
+            cb?.invoke(-1)
+        }
+    }
+
     fun clearRooms() {
-        extraQueues.clear()
+        synchronized(extraQueues) { extraQueues.clear() }
     }
 
     private fun openSocket() {
@@ -205,8 +240,8 @@ class ImqClient(private val onEvent: (JSONObject) -> Unit) {
 
     private fun resubscribe() {
         val all = LinkedHashSet<String>()
-        all.addAll(targetQueues)
-        all.addAll(extraQueues)
+        synchronized(targetQueues) { all.addAll(targetQueues) }
+        synchronized(extraQueues) { all.addAll(extraQueues) }
         if (all.isNotEmpty()) sendQueues(all.toList())
     }
 
@@ -353,9 +388,26 @@ class ImqClient(private val onEvent: (JSONObject) -> Unit) {
                 }
             }
             "msg_g2c_send_message" -> {
-                // so o mount de participantes traz usuario (roster/presenca)
                 val mount = m.optString("mount", "")
-                if (mount != "edge:participants") return
+                val queue = m.optString("queue", "")
+                if (mount != "edge:participants") {
+                    // mensagens de mounts de mensagem (ex: /chat/<canal> mount "messages")
+                    val body = try {
+                        String(Base64.decode(m.optString("message", ""), Base64.DEFAULT))
+                    } catch (e: Exception) { "" }
+                    val sender = try {
+                        String(Base64.decode(m.optString("user_id", ""), Base64.DEFAULT))
+                    } catch (e: Exception) { m.optString("user_id", "") }
+                    onEvent(
+                        JSONObject()
+                            .put("type", "imq_message")
+                            .put("queue", queue)
+                            .put("mount", mount)
+                            .put("cid", sender.trim())
+                            .put("message", body)
+                    )
+                    return
+                }
                 val raw = try {
                     String(Base64.decode(m.optString("message", ""), Base64.DEFAULT))
                 } catch (e: Exception) { return }
@@ -363,7 +415,6 @@ class ImqClient(private val onEvent: (JSONObject) -> Unit) {
                 val action = obj.optString("action")
                 if (action.isEmpty()) return
                 val objs = obj.optJSONArray("objects") ?: JSONArray()
-                val queue = m.optString("queue", "")
                 var room = if (queue.startsWith("inv:/chat/chat-")) {
                     queue.substringAfter("inv:/chat/chat-")
                 } else ""
