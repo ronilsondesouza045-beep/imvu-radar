@@ -39,8 +39,8 @@ object PublicWatch {
     private const val FAST_RETRY_MS = 8_000L
     private const val VERIFY_MS = 10_000L
     private const val PAUSE_AFTER_HIT_MS = 6_000L
-    private const val FRIENDS_EVERY_MS = 90_000L
-    private const val TARGET_FRIENDS_LIMIT = 40
+    private const val FRIENDS_EVERY_MS = 180_000L
+    private const val TARGET_FRIENDS_LIMIT = 24
     private const val FRIEND_WORKERS = 6
     private const val SCAN_WORKERS = 8
     private const val PAGE_WORKERS = 10

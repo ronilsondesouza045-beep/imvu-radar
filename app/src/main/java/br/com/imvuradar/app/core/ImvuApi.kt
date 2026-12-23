@@ -948,11 +948,21 @@ class ImvuApi {
     /** TODAS as salas proprias onde o cid esta */
     fun findAllInOwnRooms(targetCid: String, maxn: Int = 120): List<Pair<String, List<Person>>> {
         val out = mutableListOf<Pair<String, List<Person>>>()
+        if (targetCid.isBlank()) return out
         for (n in 1..maxn) {
+            // respeita o rate limit: para na hora se o IMVU bloquear (429)
+            if (lastStatus == 429 || System.currentTimeMillis() < rateLimitedUntil) break
             val rid = "${targetCid}-$n"
             val meta = roomMeta(rid) ?: continue
+            if (lastStatus == 429 || System.currentTimeMillis() < rateLimitedUntil) break
             val people = roster(rid)
+            if (lastStatus == 429 || System.currentTimeMillis() < rateLimitedUntil) break
             if (people.any { it.cid == targetCid }) out.add(Pair(rid, people))
+            try {
+                Thread.sleep(100)
+            } catch (_: InterruptedException) {
+                break
+            }
         }
         return out
     }

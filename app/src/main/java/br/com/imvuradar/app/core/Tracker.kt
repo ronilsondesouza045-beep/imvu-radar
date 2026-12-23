@@ -273,7 +273,9 @@ object Tracker {
                 waited += 150
             }
             if (currentRoom == null && lastPublic == null) {
-                try { hits.addAll(api.findAllInOwnRooms(p.cid, 120)) } catch (_: Exception) { }
+                // checagem leve: as salas publicas do alvo ja sao cobertas pelo diretorio
+                // do PublicWatch; aqui so as primeiras salas proprias (<cid>-1..6)
+                try { hits.addAll(api.findAllInOwnRooms(p.cid, 6)) } catch (_: Exception) { }
                 if (currentRoom == null && lastPublic == null && hits.isNotEmpty()) {
                     setCurrentRoom(hits.first().first, hits.first().second, "roster")
                 }
