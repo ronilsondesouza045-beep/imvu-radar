@@ -36,26 +36,25 @@ import java.util.concurrent.atomic.AtomicReference
 object PublicWatch {
 
     private const val TAG = "IMVURadar"
-    private const val FAST_RETRY_MS = 4_000L
+    private const val FAST_RETRY_MS = 8_000L
     private const val VERIFY_MS = 10_000L
     private const val PAUSE_AFTER_HIT_MS = 6_000L
-    private const val FRIENDS_EVERY_MS = 45_000L
+    private const val FRIENDS_EVERY_MS = 90_000L
     private const val TARGET_FRIENDS_LIMIT = 40
     private const val FRIEND_WORKERS = 6
-    private const val SCAN_WORKERS = 15
+    private const val SCAN_WORKERS = 8
     private const val PAGE_WORKERS = 10
-    private const val SCAN_CONCURRENCY = 12
-    private const val SCAN_CHUNK = 36
-    private const val SCAN_CHUNK_WAIT_MS = 9_000L
-    private const val SCAN_PAUSE_MS = 120L
-    private const val DIR_PAGE_SIZE = 50
-    private const val DIR_MAX_PAGES = 160          // ate 8000 salas
-    private const val DIR_PAGE_BATCH = 8
+    private const val SCAN_CONCURRENCY = 6
+    private const val SCAN_CHUNK = 18
+    private const val SCAN_CHUNK_WAIT_MS = 15_000L
+    @Volatile private var scanIntervalMs = 900L      // espaco entre rosters; ajusta sozinho no 429
+    private var cleanChunks = 0
+    private const val DIR_PAGE_SIZE = 100
+    private const val DIR_MAX_PAGES = 120          // teto de 12000 salas; para na primeira pagina vazia
+    private const val DIR_PAGE_BATCH = 10
     private const val DIR_TTL_MS = 20 * 60_000L
-    private const val CANDIDATES_TTL_MS = 120_000L
     private const val FAST_DEADLINE_MS = 12_000L
     private const val SWEEP_PER_CYCLE = 4
-    private const val BACKOFF_429_MS = 60_000L
     private val ROOM_ID_RE = Regex("^\\d+-\\d+$")
 
     private val gen = AtomicInteger(0)
@@ -75,6 +74,9 @@ object PublicWatch {
     private data class PendingHit(val targetCid: String, val hit: Hit)
     private val pendingHit = AtomicReference<PendingHit?>(null)
     @Volatile private var backoffUntil = 0L
+    private val gateLock = Any()
+    private var gateNextAt = 0L
+    private var consecutive429 = 0
 
     @Volatile private var candidatesCache: List<RoomEntry> = emptyList()
     private var sweepCursor = 0
@@ -128,6 +130,10 @@ object PublicWatch {
                             Thread.sleep(VERIFY_MS)
                             continue
                         }
+                        if (api.lastStatus == 429) {
+                            note429("verificacao")
+                            continue
+                        }
                         synchronized(lastRoom) { lastRoom.remove(targetCid) }
                         Log.i(TAG, "[public] alvo saiu da sala $known; retomando varredura automatica")
                     }
@@ -148,8 +154,9 @@ object PublicWatch {
                         if (ph2 != null && ph2.targetCid == targetCid) hit = ph2.hit
                     }
                     if (api.lastStatus == 429) {
-                        backoffUntil = System.currentTimeMillis() + BACKOFF_429_MS
-                        Log.w(TAG, "[public] IMVU respondeu 429; pausando busca publica por ${BACKOFF_429_MS / 1000}s")
+                        note429("busca rapida")
+                    } else {
+                        markScanSuccess()
                     }
                     if (hit != null && gen.get() == myGen) {
                         emitHit(api, targetCid, nick, hit, onHit)
@@ -273,9 +280,7 @@ object PublicWatch {
             var dirIdx = 0
             var seenVer = -1
             var candsForVer = -1
-            var candsAt = 0L
-            var candsScanned = false
-            var candList: List<RoomEntry> = emptyList()
+            var lastPassLogAt = 0L
             try {
                 while (gen.get() == myGen) {
                     if (!api.loggedIn) {
@@ -299,28 +304,36 @@ object PublicWatch {
                     }
                     if (gen.get() != myGen) break
 
-                    val ver = dirVersion
+                    // espera o diretorio terminar de carregar: o carregador nao divide
+                    // o rate limit com os rosters da varredura (e a lista ja vem ordenada)
+                    val dirReady = synchronized(dirLock) { dirComplete && dirRooms.isNotEmpty() }
+                    if (!dirReady) {
+                        Thread.sleep(300)
+                        continue
+                    }
+
+                    var ver = dirVersion
                     if (ver != seenVer) {
                         seenVer = ver
                         dirIdx = 0
-                        candsScanned = false
-                        candsForVer = -1
                     }
 
-                    // listas pessoais (recent/explore/feature/friends) no inicio de cada passada
-                    val nowC = System.currentTimeMillis()
-                    if (candsForVer != ver || nowC - candsAt >= CANDIDATES_TTL_MS) {
+                    // listas pessoais (recent/explore/feature/friends) entram misturadas
+                    // no diretorio e ordenadas junto (menos ocupadas primeiro)
+                    if (candsForVer != ver) {
                         candsForVer = ver
-                        candsAt = nowC
-                        candList = loadCandidateLists(api, myGen)
-                        if (candList.isNotEmpty()) candidatesCache = candList
-                    }
-                    if (!candsScanned) {
-                        candsScanned = true
-                        if (candList.isNotEmpty()) {
-                            scanChunk(api, targetCid, candList, myGen)
-                            if (pendingHit.get()?.targetCid == targetCid) continue
-                            if (backoffUntil > System.currentTimeMillis()) continue
+                        val cands = loadCandidateLists(api, myGen)
+                        if (cands.isNotEmpty()) {
+                            candidatesCache = cands
+                            appendDir(cands)
+                            synchronized(dirLock) {
+                                dirRooms.sortBy { if (it.occupancy <= 0) 10_000 else it.occupancy }
+                                dirVersion++
+                            }
+                            ver = dirVersion
+                            seenVer = ver
+                            candsForVer = ver
+                            dirIdx = 0
                         }
                     }
 
@@ -334,8 +347,9 @@ object PublicWatch {
                         }
                         if (complete && dirIdx >= size) {
                             // passada completa: recomeca do zero (listas + diretorio)
+                            Log.i(TAG, "[public] passada completa: $size salas conferidas")
                             dirIdx = 0
-                            candsScanned = false
+                            candsForVer = -1
                             Thread.sleep(600)
                         } else {
                             Thread.sleep(350)
@@ -347,12 +361,21 @@ object PublicWatch {
                         continue
                     }
                     scanChunk(api, targetCid, slice, myGen)
-                    dirIdx += slice.size
                     if (api.lastStatus == 429) {
-                        backoffUntil = System.currentTimeMillis() + BACKOFF_429_MS
-                        Log.w(TAG, "[public] 429 na varredura; pausando ${BACKOFF_429_MS / 1000}s")
+                        // nao avanca: depois do backoff re-confere o mesmo lote
+                        note429("varredura")
+                        continue
                     }
-                    Thread.sleep(SCAN_PAUSE_MS)
+                    markScanSuccess(scanner = true)
+                    dirIdx += slice.size
+                    if (pendingHit.get()?.targetCid == targetCid) continue
+                    val now = System.currentTimeMillis()
+                    if (now - lastPassLogAt >= 120_000L) {
+                        lastPassLogAt = now
+                        val total = synchronized(dirLock) { dirRooms.size }
+                        Log.i(TAG, "[public] varredura: $dirIdx/$total salas (ritmo ${scanIntervalMs}ms)")
+                    }
+                    Thread.sleep(40L)
                 }
             } catch (_: InterruptedException) {
             } catch (e: Exception) {
@@ -388,6 +411,7 @@ object PublicWatch {
                 if (!seen.containsKey(e.rid)) seen[e.rid] = e
             }
         }
+        Log.i(TAG, "[public] listas: ${seen.size} salas (status=${api.lastStatus})")
         return seen.values.toList()
     }
 
@@ -414,7 +438,6 @@ object PublicWatch {
         var inFlight = 0
         try {
             while (found.get() == null && gen.get() == myGen && !stop.get()) {
-                if (api.lastStatus == 429) break
                 while (inFlight < SCAN_CONCURRENCY && nextIdx < rooms.size) {
                     val e = rooms[nextIdx++]
                     val rid = e.rid
@@ -422,6 +445,8 @@ object PublicWatch {
                     inFlight++
                     ecs.submit(Callable<Hit?> {
                         if (stop.get() || found.get() != null || gen.get() != myGen) return@Callable null
+                        if (!awaitScanSlot(myGen)) return@Callable null
+                        if (stop.get() || found.get() != null) return@Callable null
                         val people = try { api.roster(rid, ttl = 2, fast = true) } catch (_: Exception) { emptyList() }
                         if (people.none { it.cid == targetCid }) return@Callable null
                         val meta = try { api.roomJson(rid, fast = true) } catch (_: Exception) { null } ?: return@Callable null
@@ -435,7 +460,9 @@ object PublicWatch {
                 if (left <= 0) break
                 val fut = ecs.poll(minOf(left, 400L), TimeUnit.MILLISECONDS) ?: continue
                 inFlight--
-                val h = try { fut.get() } catch (_: Exception) { null } ?: continue
+                val h = try { fut.get() } catch (_: Exception) { null }
+                if (api.lastStatus == 429) break
+                if (h == null) continue
                 if (gen.get() == myGen) {
                     found.set(h)
                     break
@@ -510,6 +537,7 @@ object PublicWatch {
             val failed = ArrayList<Int>()
             var pagesDone = 0
             var endReached = false
+            var firstPageLogged = false
             var nextPage = 0
             while (!endReached && nextPage < DIR_MAX_PAGES && gen.get() == myGen) {
                 if (!awaitBackoff(myGen)) break
@@ -542,10 +570,15 @@ object PublicWatch {
                         endReached = true
                         continue
                     }
+                    if (!firstPageLogged) {
+                        firstPageLogged = true
+                        Log.i(TAG, "[public] explore: pagina $p devolveu ${entries.size} salas (limit=$DIR_PAGE_SIZE)")
+                    }
                     appendDir(entries)
                     pagesDone++
                 }
-                if (saw429) backoffUntil = System.currentTimeMillis() + BACKOFF_429_MS
+                if (saw429) note429("diretorio")
+                else markScanSuccess()
                 try { Thread.sleep(60) } catch (_: InterruptedException) { break }
             }
             // segunda chance para paginas que falharam (timeout passageiro / 429)
@@ -564,7 +597,7 @@ object PublicWatch {
                     }
                     if (entries == null) {
                         failed.add(p)
-                        if (api.lastStatus == 429) backoffUntil = System.currentTimeMillis() + BACKOFF_429_MS
+                        if (api.lastStatus == 429) note429("diretorio")
                     } else if (entries.isNotEmpty()) {
                         appendDir(entries)
                         pagesDone++
@@ -572,15 +605,27 @@ object PublicWatch {
                 }
             }
             if (gen.get() == myGen) {
-                val size = synchronized(dirLock) { dirRooms.size }
                 val done = failed.isEmpty()
-                synchronized(dirLock) { dirComplete = done }
+                val size: Int
+                val comGente: Int
+                synchronized(dirLock) {
+                    dirComplete = done
+                    if (done) {
+                        // 1-2 ocupantes primeiro (onde um alvo "sumido" costuma estar);
+                        // salas vazias (0) ficam para o fim da passada, sem deixar de conferir
+                        dirRooms.sortBy { if (it.occupancy <= 0) 10_000 else it.occupancy }
+                        dirVersion++
+                    }
+                    size = dirRooms.size
+                    comGente = dirRooms.count { it.occupancy > 0 }
+                }
                 if (done) dirLoadedAt = System.currentTimeMillis()
-                Log.i(
-                    TAG,
-                    "[public] diretorio: $size salas ($pagesDone paginas, falhas=${failed.size}" +
-                        (if (endReached) ", fim" else "") + ")"
-                )
+                val tail = when {
+                    endReached -> ", fim do diretorio"
+                    failed.isNotEmpty() -> ", falhas=${failed.size} (re-tenta)"
+                    else -> ", teto de $DIR_MAX_PAGES paginas"
+                }
+                Log.i(TAG, "[public] diretorio: $size salas ($comGente com gente; $pagesDone paginas$tail)")
             }
         }
     }
@@ -606,6 +651,73 @@ object PublicWatch {
             }
         }
         return false
+    }
+
+    /**
+     * Rate limit do IMVU: pausa a busca publica com backoff crescente
+     * (90s, 180s, 240s, 300s) para nao manter o bloqueio vivo.
+     */
+    private fun note429(source: String) {
+        val n = synchronized(gateLock) {
+            consecutive429 += 1
+            cleanChunks = 0
+            scanIntervalMs = minOf(2500L, (scanIntervalMs * 3 / 2).coerceAtLeast(scanIntervalMs + 150L))
+            consecutive429
+        }
+        val baseDelay = when {
+            n <= 1 -> 120_000L
+            n == 2 -> 240_000L
+            n == 3 -> 360_000L
+            else -> 480_000L
+        }
+        // respeita o Retry-After do IMVU (ex.: 600s) quando vier maior
+        val retryWait = (Tracker.api.rateLimitedUntil - System.currentTimeMillis()).coerceAtLeast(0L)
+        val delay = maxOf(baseDelay, retryWait).coerceAtMost(1_200_000L)
+        backoffUntil = System.currentTimeMillis() + delay
+        Log.w(TAG, "[public] 429 ($source); pausando ${delay / 1000}s (seguidas=$n, ritmo=${scanIntervalMs}ms)")
+    }
+
+    private fun markScanSuccess(scanner: Boolean = false) {
+        if (backoffUntil > System.currentTimeMillis()) return
+        var novoRitmo = -1L
+        synchronized(gateLock) {
+            consecutive429 = 0
+            if (scanner) {
+                cleanChunks += 1
+                if (cleanChunks >= 8) {
+                    cleanChunks = 0
+                    if (scanIntervalMs > 500L) {
+                        scanIntervalMs = maxOf(500L, scanIntervalMs - 50L)
+                        novoRitmo = scanIntervalMs
+                    }
+                }
+            }
+        }
+        if (novoRitmo > 0) Log.i(TAG, "[public] ritmo da varredura: ${novoRitmo}ms entre rosters")
+    }
+
+    /**
+     * Espaca os rosters da varredura (scanIntervalMs entre um e outro) para
+     * caber no rate limit do IMVU. Chamado dentro de cada task do matchRooms.
+     */
+    private fun awaitScanSlot(myGen: Int): Boolean {
+        val slotAt: Long
+        synchronized(gateLock) {
+            val now = System.currentTimeMillis()
+            slotAt = maxOf(now, gateNextAt)
+            gateNextAt = slotAt + scanIntervalMs
+        }
+        var remaining = slotAt - System.currentTimeMillis()
+        while (remaining > 0) {
+            if (gen.get() != myGen) return false
+            try {
+                Thread.sleep(minOf(remaining, 500L))
+            } catch (_: InterruptedException) {
+                return false
+            }
+            remaining = slotAt - System.currentTimeMillis()
+        }
+        return gen.get() == myGen
     }
 
     /**

@@ -24,6 +24,22 @@ data class Person(
     val gender: String = ""
 )
 
+/**
+ * Nome de exibicao do IMVU as vezes vem vazio ou so com caracteres invisiveis
+ * (espaco inseparavel, zero-width, preenchimento Braille U+2800, fillers
+ * Hangul, marcas bidi/formatacao). Nesses casos usa o username.
+ */
+internal fun visibleName(raw: String?, fallback: String): String {
+    val s = raw.orEmpty()
+    val temAlgoVisivel = s.any { ch ->
+        val tipo = Character.getType(ch)
+        if (ch.isWhitespace() || tipo == Character.FORMAT.toInt() || tipo == Character.SPACE_SEPARATOR.toInt()) return@any false
+        ch != '\u2800' && ch != '\u3164' && ch != '\uFFA0' && ch != '\u115F' && ch != '\u1160' &&
+            ch.code !in 0xFE00..0xFE0F && ch.code !in 0xE0100..0xE01EF
+    }
+    return if (temAlgoVisivel) s.trim() else fallback
+}
+
 /** dados do chat de uma sala (fila IMQ das mensagens + mount + URLs resolvidas) */
 data class ChatInfo(
     val imqQueue: String,
@@ -93,6 +109,7 @@ class ImvuApi {
     @Volatile var loggedIn: Boolean = false
     @Volatile var lastStatus: Int = 0
     @Volatile var lastChatStatus: Int = 0
+    @Volatile var rateLimitedUntil: Long = 0L
 
     private val jsonType = "application/json; charset=utf-8".toMediaType()
     private val _rosterCache = ConcurrentHashMap<String, Pair<Long, List<Person>>>()
@@ -142,7 +159,16 @@ class ImvuApi {
             (if (fast) fastHttp else http).newCall(b.build()).execute().use { resp ->
                 applyCookies(resp)
                 lastStatus = resp.code
-                resp.code to (resp.body?.string() ?: "")
+                val text = resp.body?.string() ?: ""
+                if (resp.code == 429) {
+                    val ra = resp.header("Retry-After")?.trim()?.toLongOrNull() ?: 0L
+                    if (ra > 0) rateLimitedUntil = maxOf(rateLimitedUntil, System.currentTimeMillis() + ra * 1000L)
+                    android.util.Log.w(
+                        "IMVURadar",
+                        "429 em $path | retry-after=${resp.header("Retry-After")} | ${text.take(140).replace(Regex("\\s+"), " ")}"
+                    )
+                }
+                resp.code to text
             }
         } catch (e: Exception) {
             lastStatus = 0
@@ -251,10 +277,11 @@ class ImvuApi {
             val k = keys.next()
             if (!k.contains("/user/user-")) continue
             val d = den.optJSONObject(k)?.optJSONObject("data") ?: continue
+            val uname = d.optString("username", nick).ifBlank { nick }
             val p = Person(
                 cid = k.substringAfterLast("user-"),
-                username = d.optString("username", nick),
-                displayName = d.optString("display_name", nick),
+                username = uname,
+                displayName = visibleName(d.optString("display_name", ""), uname),
                 avatar = d.optString("thumbnail_url", d.optString("avatar_image", "")),
                 render = d.optString("avatar_image", ""),
                 isVip = d.optBoolean("is_vip"),
@@ -324,10 +351,11 @@ class ImvuApi {
             val k = keys.next()
             if (!k.endsWith("/user/user-$cid") && !k.endsWith("user-$cid")) continue
             val d = den.optJSONObject(k)?.optJSONObject("data") ?: continue
+            val uname = d.optString("username", cid).ifBlank { cid }
             return Person(
                 cid = cid,
-                username = d.optString("username", cid),
-                displayName = d.optString("display_name", d.optString("username", cid)),
+                username = uname,
+                displayName = visibleName(d.optString("display_name", ""), uname),
                 avatar = d.optString("thumbnail_url", d.optString("avatar_image", "")),
                 render = d.optString("avatar_image", ""),
                 isVip = d.optBoolean("is_vip"),
@@ -509,11 +537,12 @@ class ImvuApi {
                     val node = den.optJSONObject(itemUrl) ?: continue
                     val ref = node.optJSONObject("relations")?.optString("ref").orEmpty()
                     val d = den.optJSONObject(ref)?.optJSONObject("data") ?: continue
+                    val uname = d.optString("username", "?").ifBlank { "?" }
                     people.add(
                         Person(
                             cid = ref.substringAfterLast("user-"),
-                            username = d.optString("username", "?"),
-                            displayName = d.optString("display_name", "?"),
+                            username = uname,
+                            displayName = visibleName(d.optString("display_name", ""), uname),
                             avatar = d.optString("thumbnail_url", d.optString("avatar_image", "")),
                             render = d.optString("avatar_image", ""),
                             isVip = d.optBoolean("is_vip"),

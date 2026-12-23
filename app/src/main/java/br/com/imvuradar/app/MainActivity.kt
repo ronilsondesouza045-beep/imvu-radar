@@ -46,6 +46,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import br.com.imvuradar.app.core.ChristmasGift
 import br.com.imvuradar.app.core.ImageLoader
 import br.com.imvuradar.app.core.Tracker
+import br.com.imvuradar.app.core.visibleName
 import br.com.imvuradar.app.service.TrackerService
 import br.com.imvuradar.app.update.Updater
 import org.json.JSONArray
@@ -455,7 +456,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun handleTrackRoom(e: JSONObject) {
         val tg = e.optJSONObject("target") ?: lastTrackTarget ?: JSONObject()
-        val nick = tg.optString("username").ifBlank { tg.optString("display_name") }
+        val nick = tg.optString("username").ifBlank { visibleName(tg.optString("display_name"), "") }
             .ifBlank { trackNick }.ifBlank { "alvo" }
         val name = e.optString("name").ifBlank { e.optString("room") }
         val rid = e.optString("room")
@@ -596,7 +597,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp(13), dp(12), dp(13), dp(12))
         }
         privCard.layoutParams = mpl(top = 10)
-        privCard.addView(badge("SALA PRIVADA", cPriv, 10f))
+        privCard.addView(badge("SALA PRIVADA", cPriv, 10f), LinearLayout.LayoutParams(WRAP, WRAP))
         val privRoom = label("", 12.5f, cTxt, mono = true).apply {
             setPadding(0, dp(8), 0, 0)
             setLineSpacing(0f, 1.3f)
@@ -623,10 +624,11 @@ class MainActivity : AppCompatActivity() {
         val v = pv ?: return
         if (tab != "privada") return
         v.status.text = trackStatus
+        v.status.visibility = if (trackStatus.isEmpty()) View.GONE else View.VISIBLE
         val t = lastTrackTarget
         if (t != null && t.length() > 0) {
             v.hero.visibility = View.VISIBLE
-            v.name.text = t.optString("display_name").ifBlank { t.optString("username") }
+            v.name.text = visibleName(t.optString("display_name"), t.optString("username"))
             v.cid.text = "@${t.optString("username")} · cid ${t.optString("cid")}"
             ImageLoader.load(v.avatar, t.optString("avatar").ifBlank { t.optString("render") }, 360)
         } else {
@@ -825,7 +827,7 @@ class MainActivity : AppCompatActivity() {
         ImageLoader.load(img, url, 300)
         tile.addView(img)
         val n = label(
-            p?.optString("display_name").orEmpty().ifBlank { p?.optString("username").orEmpty() },
+            visibleName(p?.optString("display_name"), p?.optString("username").orEmpty()),
             11f, cTxt, bold = true
         ).apply {
             maxLines = 1
@@ -1080,7 +1082,10 @@ class MainActivity : AppCompatActivity() {
             d.wishWrap.visibility = View.VISIBLE
             val items = w.optJSONArray("items") ?: JSONArray()
             val maxCredits = w.optInt("maxCredits", 600)
-            val disp = w.optString("displayName").ifBlank { w.optString("username") }
+            val disp = visibleName(
+                w.optString("displayName"),
+                w.optString("username").ifBlank { natalWishlistNick }.ifBlank { natalLastNick }
+            )
             d.wishTitle.text = "Wishlist de $disp"
             d.wishMeta.text = if (items.length() > 0) {
                 "${items.length()} ${if (items.length() == 1) "item" else "itens"} de até $maxCredits créditos. Escolha 1."
@@ -1389,7 +1394,10 @@ class MainActivity : AppCompatActivity() {
                     v.out.addView(label("consultando…", 13f, cMut))
                 }
                 u.optBoolean("update", false) -> {
-                    v.out.addView(badge("ATUALIZAÇÃO DISPONÍVEL", cOk, 10.5f), mpl(bottom = 8))
+                    v.out.addView(
+                        badge("ATUALIZAÇÃO DISPONÍVEL", cOk, 10.5f),
+                        LinearLayout.LayoutParams(WRAP, WRAP).apply { bottomMargin = dp(8) }
+                    )
                     v.out.addView(label("versão ${u.optInt("versionCode")}", 13f, cMut), mpl(bottom = 8))
                     addNotes(v.out, u)
                     v.out.addView(button("Baixar e instalar", true) { doUpdate(u.optString("url")) }, mpl(top = 10))
@@ -1568,7 +1576,7 @@ class MainActivity : AppCompatActivity() {
         showSheet { panel ->
             val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
             head.addView(
-                label(p.optString("display_name").ifBlank { p.optString("username") }, 18f, cTxt, bold = true),
+                label(visibleName(p.optString("display_name"), p.optString("username")), 18f, cTxt, bold = true),
                 wpl(1f)
             )
             head.addView(closeButton())
