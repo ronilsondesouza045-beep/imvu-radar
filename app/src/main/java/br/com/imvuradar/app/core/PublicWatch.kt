@@ -7,7 +7,6 @@ import org.json.JSONObject
 import java.io.File
 import java.net.URLEncoder
 import java.util.concurrent.Callable
-import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutorCompletionService
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
@@ -17,54 +16,72 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
 /**
- * Busca de sala publica no mesmo modelo do backend do site (imvu-site):
+ * Busca de sala publica (modelo do backend do site) com VARREDURA AUTOMATICA
+ * CONTINUA de todas as salas publicas, mesmo quando o alvo nao expoe
+ * localizacao (current_room ausente):
  *
  *  - Tier 0: indice local (PublicIndex) nick/cid -> sala, confirmado pelo roster
- *  - Tier 1: relation `current_room` do alvo (1 request) -> confirma sala publica
- *  - Tier 2: amigos do alvo -> sala atual de cada amigo -> roster confirma
- *  - Tier 3: candidatas publicas (listas recent/explore/feature/friends +
- *    diretorio de chat paginado) varridas em paralelo
- *  - Tier 4: diretorio completo de salas de chat (paginado, de tras pra frente,
- *    salas menos ocupadas primeiro), ate 15 rosters simultaneos
+ *  - Tier 1: relation `current_room` do alvo (1 request) quando o IMVU expoe
+ *  - Tier 2: amigos do alvo -> sala atual de cada amigo -> roster confirma (45s)
+ *  - Scanner: carrega o diretorio completo de salas de chat paginado + listas
+ *    pessoais (recent/explore/feature/friends) e confere os rosters em paralelo
+ *    (12 simultaneos), passada apos passada, sem parar, ate achar o alvo. Nao
+ *    depende de current_room/localizacao.
  *
- * O primeiro tier que achar vence: o evento "public_room" sai na hora
- * (notificacao, voz, aba Publica) e o alvo entra no indice local. A sala
- * achada fica sendo conferida a cada ciclo; se o alvo mudar, busca de novo.
- * Privada/restrita continua com o tracker privado (IMQ), como antes.
+ * O primeiro que achar vence: evento "public_room" (notificacao, voz, aba
+ * Publica) sai na hora; a sala achada fica sendo conferida a cada 10s e, se o
+ * alvo mudar, a varredura automatica volta sozinha. Privada/restrita continua
+ * com o tracker privado (IMQ), como antes.
  */
 object PublicWatch {
 
     private const val TAG = "IMVURadar"
-    private const val INTERVAL_MS = 12_000L
-    private const val HEAVY_RETRY_MS = 45_000L
-    private const val CACHE_TTL_MS = 120_000L
-    private const val CANDIDATE_LIMIT = 800
-    private const val ALL_PUBLIC_LIMIT = 2000
+    private const val FAST_RETRY_MS = 4_000L
+    private const val VERIFY_MS = 10_000L
+    private const val PAUSE_AFTER_HIT_MS = 6_000L
+    private const val FRIENDS_EVERY_MS = 45_000L
     private const val TARGET_FRIENDS_LIMIT = 40
     private const val FRIEND_WORKERS = 6
     private const val SCAN_WORKERS = 15
     private const val PAGE_WORKERS = 10
-    private const val SCAN_WINDOW = 40
+    private const val SCAN_CONCURRENCY = 12
+    private const val SCAN_CHUNK = 36
+    private const val SCAN_CHUNK_WAIT_MS = 9_000L
+    private const val SCAN_PAUSE_MS = 120L
+    private const val DIR_PAGE_SIZE = 50
+    private const val DIR_MAX_PAGES = 160          // ate 8000 salas
+    private const val DIR_PAGE_BATCH = 8
+    private const val DIR_TTL_MS = 20 * 60_000L
+    private const val CANDIDATES_TTL_MS = 120_000L
     private const val FAST_DEADLINE_MS = 12_000L
-    private const val HEAVY_DEADLINE_MS = 25_000L
     private const val SWEEP_PER_CYCLE = 4
-    private const val BACKOFF_429_MS = 30_000L
+    private const val BACKOFF_429_MS = 60_000L
     private val ROOM_ID_RE = Regex("^\\d+-\\d+$")
 
     private val gen = AtomicInteger(0)
     private val lastRoom = HashMap<String, String>()
-    private val missStreak = HashMap<String, Int>()
 
-    @Volatile private var candidatesAt = 0L
-    @Volatile private var candidatesCache: List<RoomEntry> = emptyList()
-    @Volatile private var allPublicAt = 0L
-    @Volatile private var allPublicCache: List<RoomEntry> = emptyList()
+    // diretorio completo compartilhado entre sessoes (append-only durante a carga;
+    // paginas chegam em ordem e o scanner ja comeca a varrer antes de terminar)
+    private val dirLock = Any()
+    private val loadLock = Any()
+    private val dirRooms = ArrayList<RoomEntry>()
+    private val dirSeen = HashSet<String>()
+    @Volatile private var dirVersion = 0
+    @Volatile private var dirComplete = false
+    @Volatile private var dirLoadedAt = 0L
+    private var dirLoadingGen = -1
+
+    private data class PendingHit(val targetCid: String, val hit: Hit)
+    private val pendingHit = AtomicReference<PendingHit?>(null)
     @Volatile private var backoffUntil = 0L
+
+    @Volatile private var candidatesCache: List<RoomEntry> = emptyList()
     private var sweepCursor = 0
     private var lastPruneAt = 0L
 
     // pools da busca publica (nao competem com o pool do tracker nem com o IMQ):
-    // workers = rosters/amigos/retratos; pages = paginas dos diretorios (nao enfileiram atras dos rosters)
+    // workers = rosters/amigos/retratos; pages = paginas do diretorio
     private val workers = Executors.newFixedThreadPool(SCAN_WORKERS) { r ->
         Thread(r, "radar-public-worker").apply { isDaemon = true }
     }
@@ -76,17 +93,22 @@ object PublicWatch {
 
     fun start(targetCid: String, nick: String, onHit: (JSONObject) -> Unit) {
         val myGen = gen.incrementAndGet()
-        synchronized(lastRoom) {
-            lastRoom.remove(targetCid)
-            missStreak.remove(targetCid)
-        }
+        synchronized(lastRoom) { lastRoom.remove(targetCid) }
+        pendingHit.set(null)
         sweepCursor = 0
         val api = Tracker.api
+
+        // 1) scanner automatico (varre todas as salas publicas, sem depender de localizacao)
+        startScanner(myGen, targetCid)
+        // 2) carregador do diretorio (assincrono, paginas em ordem)
+        ensureDirectoryLoader(myGen)
+
+        // 3) loop rapido: indice, current_room, amigos (a cada 45s) e entrega do hit do scanner
         val t = Thread {
-            Log.i(TAG, "[public] buscando sala publica de $nick (cid $targetCid)")
-            var lastHeavyAt = 0L
+            Log.i(TAG, "[public] rastreio publico de $nick (cid $targetCid)")
+            var lastFriendsAt = 0L
+            var sleepMs = FAST_RETRY_MS
             while (gen.get() == myGen) {
-                var sleepMs = INTERVAL_MS
                 try {
                     if (!api.loggedIn) {
                         Thread.sleep(1_500)
@@ -94,7 +116,7 @@ object PublicWatch {
                     }
                     val wait = backoffUntil - System.currentTimeMillis()
                     if (wait > 0) {
-                        Thread.sleep(minOf(wait, 10_000L))
+                        Thread.sleep(minOf(wait, 5_000L))
                         continue
                     }
                     if (gen.get() != myGen) break
@@ -103,45 +125,44 @@ object PublicWatch {
                     if (known != null) {
                         if (stillInRoom(api, targetCid, known)) {
                             indexSweep(api, myGen)
-                            Thread.sleep(INTERVAL_MS)
+                            Thread.sleep(VERIFY_MS)
                             continue
                         }
                         synchronized(lastRoom) { lastRoom.remove(targetCid) }
+                        Log.i(TAG, "[public] alvo saiu da sala $known; retomando varredura automatica")
                     }
                     if (gen.get() != myGen) break
 
-                    var hit = tryIndex(api, targetCid, nick, myGen)
+                    var hit: Hit? = null
+                    val ph = pendingHit.getAndSet(null)
+                    if (ph != null && ph.targetCid == targetCid) hit = ph.hit
+                    if (hit == null) hit = tryIndex(api, targetCid, nick, myGen)
                     if (hit == null) hit = tryRelation(api, targetCid, myGen)
-                    if (hit == null) hit = tryTargetFriends(api, targetCid, myGen)
-                    if (hit == null && System.currentTimeMillis() - lastHeavyAt >= HEAVY_RETRY_MS) {
-                        lastHeavyAt = System.currentTimeMillis()
-                        hit = scanDirectories(api, targetCid, myGen)
+                    val now = System.currentTimeMillis()
+                    if (hit == null && now - lastFriendsAt >= FRIENDS_EVERY_MS) {
+                        lastFriendsAt = now
+                        hit = tryTargetFriends(api, targetCid, myGen)
+                    }
+                    if (hit == null) {
+                        val ph2 = pendingHit.getAndSet(null)
+                        if (ph2 != null && ph2.targetCid == targetCid) hit = ph2.hit
                     }
                     if (api.lastStatus == 429) {
                         backoffUntil = System.currentTimeMillis() + BACKOFF_429_MS
-                        Log.w(TAG, "[public] IMVU respondeu 429; pausando busca publica por 30s")
+                        Log.w(TAG, "[public] IMVU respondeu 429; pausando busca publica por ${BACKOFF_429_MS / 1000}s")
                     }
-                    if (hit != null) {
-                        if (gen.get() == myGen) {
-                            emitHit(api, targetCid, nick, hit, onHit)
-                            synchronized(lastRoom) {
-                                lastRoom[targetCid] = hit.rid
-                                missStreak[targetCid] = 0
-                            }
-                            indexSweep(api, myGen)
-                        }
+                    if (hit != null && gen.get() == myGen) {
+                        emitHit(api, targetCid, nick, hit, onHit)
+                        synchronized(lastRoom) { lastRoom[targetCid] = hit.rid }
+                        indexSweep(api, myGen)
+                        sleepMs = PAUSE_AFTER_HIT_MS
                     } else {
-                        val misses = synchronized(lastRoom) {
-                            val m = (missStreak[targetCid] ?: 0) + 1
-                            missStreak[targetCid] = m
-                            m
-                        }
-                        if (misses >= 3) sleepMs = 6_000L
+                        sleepMs = FAST_RETRY_MS
                     }
                 } catch (_: InterruptedException) {
                     break
                 } catch (e: Exception) {
-                    Log.e(TAG, "[public] erro na busca: ${e.message}")
+                    Log.e(TAG, "[public] erro na busca publica: ${e.message}")
                     sleepMs = 3_000L
                 }
                 try {
@@ -160,43 +181,7 @@ object PublicWatch {
         gen.incrementAndGet()
     }
 
-    /**
-     * Busca pontual usada pelos comandos do bot (!localizar / !vigiar):
-     * mesma cascata do PublicWatch (indice -> current_room -> amigos -> diretorios).
-     * Devolve a sala publica achada como JSON, ou null.
-     */
-    fun locateNow(targetCid: String, nick: String, withDirectories: Boolean = true): JSONObject? {
-        val api = Tracker.api
-        val myGen = gen.get()
-        val hit = tryIndex(api, targetCid, nick, myGen)
-            ?: tryRelation(api, targetCid, myGen)
-            ?: tryTargetFriends(api, targetCid, myGen)
-            ?: (if (withDirectories) scanDirectories(api, targetCid, myGen) else null)
-            ?: return null
-        val meta = hit.meta
-        val people = JSONArray()
-        val ppl = hit.people
-        for (p in ppl) {
-            people.put(
-                JSONObject()
-                    .put("cid", p.cid)
-                    .put("username", p.username)
-                    .put("display_name", p.displayName)
-            )
-        }
-        return JSONObject()
-            .put("roomId", hit.rid)
-            .put("name", meta.optString("name").ifBlank { hit.rid })
-            .put("privacy", meta.optString("privacy", "public"))
-            .put("occupancy", if (ppl.isNotEmpty()) ppl.size else meta.optInt("occupancy", 0))
-            .put("capacity", meta.optInt("capacity", 0))
-            .put("owner", meta.optString("owner", ""))
-            .put("restricted", meta.optBoolean("restricted", false))
-            .put("people", people)
-            .put("ts", System.currentTimeMillis())
-    }
-
-    // ---------------- tiers ----------------
+    // ---------------- tiers rapidos ----------------
 
     private fun isPrivateOrRestricted(meta: JSONObject): Boolean =
         meta.optBoolean("restricted", false) ||
@@ -219,7 +204,7 @@ object PublicWatch {
         return null
     }
 
-    /** Tier 1: relation current_room do alvo (1 request, caminho instantaneo do site) */
+    /** Tier 1: relation current_room do alvo (quando o IMVU expoe; 1 request) */
     private fun tryRelation(api: ImvuApi, targetCid: String, myGen: Int): Hit? {
         val rid = try { api.currentRoom(targetCid, fast = true) } catch (_: Exception) { "" }
         if (rid.isEmpty() || rid == "$targetCid-1" || gen.get() != myGen) return null
@@ -279,68 +264,158 @@ object PublicWatch {
         return people.any { it.cid == targetCid }
     }
 
-    // ---------------- Tiers 3/4: diretorios publicos ----------------
+    // ---------------- scanner automatico de salas publicas ----------------
 
-    private fun scanDirectories(api: ImvuApi, targetCid: String, myGen: Int): Hit? {
-        val found = AtomicReference<Hit?>(null)
-        val deadline = System.currentTimeMillis() + HEAVY_DEADLINE_MS
-
-        val candidatesThread = Thread {
+    private fun startScanner(myGen: Int, targetCid: String) {
+        val api = Tracker.api
+        val t = Thread {
+            Log.i(TAG, "[public] scanner automatico iniciado (cid $targetCid)")
+            var dirIdx = 0
+            var seenVer = -1
+            var candsForVer = -1
+            var candsAt = 0L
+            var candsScanned = false
+            var candList: List<RoomEntry> = emptyList()
             try {
-                val cands = publicCandidates(api, CANDIDATE_LIMIT)
-                scanEntries(api, targetCid, cands, deadline, found, myGen)
-            } catch (_: Exception) {
-            }
-        }.apply { isDaemon = true; name = "radar-public-cand" }
+                while (gen.get() == myGen) {
+                    if (!api.loggedIn) {
+                        Thread.sleep(1_500)
+                        continue
+                    }
+                    val known = synchronized(lastRoom) { lastRoom[targetCid] }
+                    if (known != null) {
+                        Thread.sleep(1_200)
+                        continue
+                    }
+                    val ph = pendingHit.get()
+                    if (ph != null && ph.targetCid == targetCid) {
+                        Thread.sleep(200)
+                        continue
+                    }
+                    val wait = backoffUntil - System.currentTimeMillis()
+                    if (wait > 0) {
+                        Thread.sleep(minOf(wait, 5_000L))
+                        continue
+                    }
+                    if (gen.get() != myGen) break
 
-        val fullThread = Thread {
-            try {
-                val all = allPublicRooms(api, ALL_PUBLIC_LIMIT)
-                // de tras pra frente: salas menos ocupadas (recentes) primeiro, como no site
-                val ordered = all.filter { it.occupancy >= 1 }.asReversed()
-                scanEntries(api, targetCid, ordered, deadline, found, myGen)
-            } catch (_: Exception) {
-            }
-        }.apply { isDaemon = true; name = "radar-public-full" }
+                    val ver = dirVersion
+                    if (ver != seenVer) {
+                        seenVer = ver
+                        dirIdx = 0
+                        candsScanned = false
+                        candsForVer = -1
+                    }
 
-        candidatesThread.start()
-        fullThread.start()
-        while (System.currentTimeMillis() < deadline + 2_000) {
-            if (found.get() != null) break
-            if (!candidatesThread.isAlive && !fullThread.isAlive) break
-            try {
-                Thread.sleep(100)
+                    // listas pessoais (recent/explore/feature/friends) no inicio de cada passada
+                    val nowC = System.currentTimeMillis()
+                    if (candsForVer != ver || nowC - candsAt >= CANDIDATES_TTL_MS) {
+                        candsForVer = ver
+                        candsAt = nowC
+                        candList = loadCandidateLists(api, myGen)
+                        if (candList.isNotEmpty()) candidatesCache = candList
+                    }
+                    if (!candsScanned) {
+                        candsScanned = true
+                        if (candList.isNotEmpty()) {
+                            scanChunk(api, targetCid, candList, myGen)
+                            if (pendingHit.get()?.targetCid == targetCid) continue
+                            if (backoffUntil > System.currentTimeMillis()) continue
+                        }
+                    }
+
+                    val slice = dirSlice(dirIdx, SCAN_CHUNK)
+                    if (slice == null) {
+                        val complete: Boolean
+                        val size: Int
+                        synchronized(dirLock) {
+                            complete = dirComplete
+                            size = dirRooms.size
+                        }
+                        if (complete && dirIdx >= size) {
+                            // passada completa: recomeca do zero (listas + diretorio)
+                            dirIdx = 0
+                            candsScanned = false
+                            Thread.sleep(600)
+                        } else {
+                            Thread.sleep(350)
+                        }
+                        continue
+                    }
+                    if (slice.isEmpty()) {
+                        Thread.sleep(300)
+                        continue
+                    }
+                    scanChunk(api, targetCid, slice, myGen)
+                    dirIdx += slice.size
+                    if (api.lastStatus == 429) {
+                        backoffUntil = System.currentTimeMillis() + BACKOFF_429_MS
+                        Log.w(TAG, "[public] 429 na varredura; pausando ${BACKOFF_429_MS / 1000}s")
+                    }
+                    Thread.sleep(SCAN_PAUSE_MS)
+                }
             } catch (_: InterruptedException) {
-                break
+            } catch (e: Exception) {
+                Log.e(TAG, "[public] scanner: ${e.message}")
             }
         }
-        return if (gen.get() == myGen) found.get() else null
+        t.isDaemon = true
+        t.name = "radar-public-scan"
+        t.start()
+    }
+
+    private fun dirSlice(from: Int, count: Int): List<RoomEntry>? = synchronized(dirLock) {
+        if (from >= dirRooms.size) null else {
+            val end = minOf(dirRooms.size, from + count)
+            ArrayList(dirRooms.subList(from, end))
+        }
+    }
+
+    /** lista as salas das listas oficiais do bot (recent/explore/feature/friends) */
+    private fun loadCandidateLists(api: ImvuApi, myGen: Int): List<RoomEntry> {
+        val lists = listOf("recent", "explore", "feature", "friends")
+        val tasks = lists.map { lid ->
+            pages.submit(Callable<List<RoomEntry>> {
+                try { api.roomListEntries(lid, fast = true) } catch (_: Exception) { emptyList() }
+            })
+        }
+        val seen = LinkedHashMap<String, RoomEntry>()
+        for (t in tasks) {
+            if (gen.get() != myGen) break
+            val entries = try { t.get(12, TimeUnit.SECONDS) } catch (_: Exception) { emptyList() }
+            for (e in entries) {
+                if (e.rid.isEmpty() || e.privacy.equals("private", true)) continue
+                if (!seen.containsKey(e.rid)) seen[e.rid] = e
+            }
+        }
+        return seen.values.toList()
     }
 
     /**
-     * Confere rosters em paralelo (SCAN_WORKERS) ate achar o alvo numa sala publica.
-     * Para assim que encontra (ou no deadline / 429 / troca de alvo).
+     * Confere em paralelo os rosters das salas do lote (janela de SCAN_CONCURRENCY).
+     * Se achar o alvo numa sala publica, publica em pendingHit pro loop principal emitir.
      */
-    private fun scanEntries(
-        api: ImvuApi,
-        targetCid: String,
-        rooms: List<RoomEntry>,
-        deadline: Long,
-        found: AtomicReference<Hit?>,
-        myGen: Int
-    ) {
-        if (rooms.isEmpty() || found.get() != null || gen.get() != myGen) return
+    private fun scanChunk(api: ImvuApi, targetCid: String, rooms: List<RoomEntry>, myGen: Int) {
+        if (rooms.isEmpty() || gen.get() != myGen) return
+        val ph = pendingHit.get()
+        if (ph != null && ph.targetCid == targetCid) return
+        val h = matchRooms(api, targetCid, rooms, myGen, System.currentTimeMillis() + SCAN_CHUNK_WAIT_MS) ?: return
+        if (gen.get() != myGen) return
+        pendingHit.compareAndSet(null, PendingHit(targetCid, h))
+    }
+
+    /** procura o alvo nos rosters de uma lista de salas, em paralelo, ate o deadline */
+    private fun matchRooms(api: ImvuApi, targetCid: String, rooms: List<RoomEntry>, myGen: Int, deadline: Long): Hit? {
+        if (rooms.isEmpty() || gen.get() != myGen) return null
         val ecs = ExecutorCompletionService<Hit?>(workers)
         val stop = AtomicBoolean(false)
+        val found = AtomicReference<Hit?>(null)
         var nextIdx = 0
         var inFlight = 0
         try {
-            // janela deslizante: no maximo SCAN_WINDOW rosters na fila por vez
             while (found.get() == null && gen.get() == myGen && !stop.get()) {
                 if (api.lastStatus == 429) break
-                val left = deadline - System.currentTimeMillis()
-                if (left <= 0) break
-                while (inFlight < SCAN_WINDOW && nextIdx < rooms.size) {
+                while (inFlight < SCAN_CONCURRENCY && nextIdx < rooms.size) {
                     val e = rooms[nextIdx++]
                     val rid = e.rid
                     if (!ROOM_ID_RE.matches(rid)) continue
@@ -356,136 +431,269 @@ object PublicWatch {
                     })
                 }
                 if (inFlight == 0) break
-                val fut = ecs.poll(minOf(left, 500L), TimeUnit.MILLISECONDS) ?: continue
+                val left = deadline - System.currentTimeMillis()
+                if (left <= 0) break
+                val fut = ecs.poll(minOf(left, 400L), TimeUnit.MILLISECONDS) ?: continue
                 inFlight--
                 val h = try { fut.get() } catch (_: Exception) { null } ?: continue
-                if (found.compareAndSet(null, h)) break
+                if (gen.get() == myGen) {
+                    found.set(h)
+                    break
+                }
             }
         } finally {
             stop.set(true)
         }
+        return found.get()
     }
 
-    /** candidatas publicas: listas recent/explore/feature/friends + diretorio de chat (25/pagina) */
-    private fun publicCandidates(api: ImvuApi, limit: Int): List<RoomEntry> {
-        val now = System.currentTimeMillis()
-        if (candidatesCache.isNotEmpty() && now - candidatesAt < CACHE_TTL_MS) {
-            return candidatesCache.take(limit)
+    // ---------------- diretorio completo (carregador) ----------------
+
+    private fun ensureDirectoryLoader(myGen: Int) {
+        val start = synchronized(dirLock) {
+            if (dirLoadingGen == myGen) false else {
+                dirLoadingGen = myGen
+                true
+            }
         }
-        val seen = LinkedHashMap<String, RoomEntry>()
-        val lists = listOf("recent", "explore", "feature", "friends")
-        val listTasks = lists.map { lid ->
-            pages.submit(Callable<List<RoomEntry>> {
-                try { api.roomListEntries(lid, fast = true) } catch (_: Exception) { emptyList() }
-            })
+        if (!start) return
+        val t = Thread {
+            try {
+                directoryLoaderLoop(myGen)
+            } finally {
+                synchronized(dirLock) {
+                    if (dirLoadingGen == myGen) dirLoadingGen = -1
+                }
+            }
         }
-        for (f in listTasks) {
-            val entries = try { f.get(15, TimeUnit.SECONDS) } catch (_: Exception) { emptyList() }
+        t.isDaemon = true
+        t.name = "radar-public-dir"
+        t.start()
+    }
+
+    private fun directoryLoaderLoop(myGen: Int) {
+        val api = Tracker.api
+        while (gen.get() == myGen) {
+            val now = System.currentTimeMillis()
+            val fresh = dirLoadedAt > 0L && now - dirLoadedAt < DIR_TTL_MS && synchronized(dirLock) { dirRooms.isNotEmpty() }
+            if (fresh) {
+                try { Thread.sleep(5_000) } catch (_: InterruptedException) { break }
+                continue
+            }
+            if (!api.loggedIn) {
+                try { Thread.sleep(1_500) } catch (_: InterruptedException) { break }
+                continue
+            }
+            if (!awaitBackoff(myGen)) break
+            loadDirectory(api, myGen)
+            if (gen.get() != myGen) break
+            try { Thread.sleep(8_000) } catch (_: InterruptedException) { break }
+        }
+    }
+
+    /**
+     * Carrega o diretorio completo de salas de chat (paginas de 50, 8 de cada vez,
+     * da pagina 0 ate a primeira pagina vazia = fim do diretorio). As paginas
+     * entram em dirRooms conforme chegam, entao o scanner ja comeca a varrer antes
+     * do diretorio terminar. Paginas que falharem (timeout/429) sao re-tentadas;
+     * o diretorio so e marcado como completo quando nao sobrar falha.
+     */
+    private fun loadDirectory(api: ImvuApi, myGen: Int) {
+        synchronized(loadLock) {
+            if (gen.get() != myGen) return
+            synchronized(dirLock) {
+                dirRooms.clear()
+                dirSeen.clear()
+                dirComplete = false
+                dirVersion++
+            }
+            val failed = ArrayList<Int>()
+            var pagesDone = 0
+            var endReached = false
+            var nextPage = 0
+            while (!endReached && nextPage < DIR_MAX_PAGES && gen.get() == myGen) {
+                if (!awaitBackoff(myGen)) break
+                val batch = ArrayList<Int>()
+                var k = nextPage
+                while (k < DIR_MAX_PAGES && batch.size < DIR_PAGE_BATCH) {
+                    batch.add(k)
+                    k++
+                }
+                nextPage = k
+                val futures = batch.map { p ->
+                    pages.submit(Callable<List<RoomEntry>?> {
+                        try {
+                            api.exploreRoomsPage(p * DIR_PAGE_SIZE, DIR_PAGE_SIZE, fast = true)
+                        } catch (_: Exception) {
+                            null
+                        }
+                    })
+                }
+                var saw429 = false
+                for ((i, f) in futures.withIndex()) {
+                    val p = batch[i]
+                    val entries = try { f.get(20, TimeUnit.SECONDS) } catch (_: Exception) { null }
+                    if (api.lastStatus == 429) saw429 = true
+                    if (entries == null) {
+                        failed.add(p)
+                        continue
+                    }
+                    if (entries.isEmpty()) {
+                        endReached = true
+                        continue
+                    }
+                    appendDir(entries)
+                    pagesDone++
+                }
+                if (saw429) backoffUntil = System.currentTimeMillis() + BACKOFF_429_MS
+                try { Thread.sleep(60) } catch (_: InterruptedException) { break }
+            }
+            // segunda chance para paginas que falharam (timeout passageiro / 429)
+            var round = 0
+            while (failed.isNotEmpty() && round < 2 && gen.get() == myGen) {
+                round++
+                val retry = ArrayList(failed)
+                failed.clear()
+                for (p in retry) {
+                    if (gen.get() != myGen) break
+                    if (!awaitBackoff(myGen)) break
+                    val entries = try {
+                        api.exploreRoomsPage(p * DIR_PAGE_SIZE, DIR_PAGE_SIZE, fast = true)
+                    } catch (_: Exception) {
+                        null
+                    }
+                    if (entries == null) {
+                        failed.add(p)
+                        if (api.lastStatus == 429) backoffUntil = System.currentTimeMillis() + BACKOFF_429_MS
+                    } else if (entries.isNotEmpty()) {
+                        appendDir(entries)
+                        pagesDone++
+                    }
+                }
+            }
+            if (gen.get() == myGen) {
+                val size = synchronized(dirLock) { dirRooms.size }
+                val done = failed.isEmpty()
+                synchronized(dirLock) { dirComplete = done }
+                if (done) dirLoadedAt = System.currentTimeMillis()
+                Log.i(
+                    TAG,
+                    "[public] diretorio: $size salas ($pagesDone paginas, falhas=${failed.size}" +
+                        (if (endReached) ", fim" else "") + ")"
+                )
+            }
+        }
+    }
+
+    private fun appendDir(entries: List<RoomEntry>) {
+        if (entries.isEmpty()) return
+        synchronized(dirLock) {
             for (e in entries) {
                 if (e.rid.isEmpty() || e.privacy.equals("private", true)) continue
-                if (!seen.containsKey(e.rid)) seen[e.rid] = e
+                if (dirSeen.add(e.rid)) dirRooms.add(e)
             }
         }
-        if (api.lastStatus == 429) return candidatesCache.take(limit)
-
-        val pageSize = 25
-        val batch = 6
-        val totalPages = (limit + pageSize - 1) / pageSize
-        var pageStart = 0
-        var stop = false
-        while (pageStart < totalPages && !stop) {
-            val count = minOf(batch, totalPages - pageStart)
-            val slots = arrayOfNulls<List<RoomEntry>>(count)
-            val latch = CountDownLatch(count)
-            for (s in 0 until count) {
-                val start = (pageStart + s) * pageSize
-                pages.submit(Runnable {
-                    val list = try { api.exploreRoomsPage(start, pageSize, fast = true) } catch (_: Exception) { null }
-                    slots[s] = list
-                    latch.countDown()
-                })
-            }
-            try { latch.await(25, TimeUnit.SECONDS) } catch (_: InterruptedException) { stop = true }
-            var any = false
-            var empty = false
-            for (s in 0 until count) {
-                val list = slots[s] ?: continue
-                if (list.isEmpty()) {
-                    empty = true
-                    continue
-                }
-                any = true
-                for (e in list) {
-                    if (e.rid.isEmpty() || e.privacy.equals("private", true)) continue
-                    if (!seen.containsKey(e.rid)) seen[e.rid] = e
-                }
-            }
-            if (!any || empty || api.lastStatus == 429) stop = true
-            pageStart += count
-            if (!stop) {
-                try { Thread.sleep(120) } catch (_: InterruptedException) { stop = true }
-            }
-        }
-        if (seen.isEmpty()) return candidatesCache.take(limit)
-        val sorted = seen.values.sortedByDescending { it.occupancy }
-        candidatesAt = now
-        candidatesCache = sorted
-        return sorted.take(limit)
     }
 
-    /** diretorio COMPLETO de salas de chat (paginas de 100, 8 de cada vez, cache 2 min) */
-    private fun allPublicRooms(api: ImvuApi, maxRooms: Int): List<RoomEntry> {
-        val now = System.currentTimeMillis()
-        if (allPublicCache.isNotEmpty() && now - allPublicAt < CACHE_TTL_MS) {
-            return allPublicCache.take(maxRooms)
+    private fun awaitBackoff(myGen: Int): Boolean {
+        while (gen.get() == myGen) {
+            val wait = backoffUntil - System.currentTimeMillis()
+            if (wait <= 0) return true
+            try {
+                Thread.sleep(minOf(wait, 5_000L).coerceAtLeast(200L))
+            } catch (_: InterruptedException) {
+                return false
+            }
         }
-        val pageSize = 50
-        val batch = 8
-        val seen = LinkedHashMap<String, RoomEntry>()
-        var start = 0
-        while (start < maxRooms) {
-            val remainingPages = (maxRooms - start + pageSize - 1) / pageSize
-            val count = minOf(batch, remainingPages)
-            if (count <= 0) break
-            val slots = arrayOfNulls<List<RoomEntry>>(count)
-            val latch = CountDownLatch(count)
-            for (s in 0 until count) {
-                val index = start + s * pageSize
-                pages.submit(Runnable {
-                    val list = try { api.exploreRoomsPage(index, pageSize, fast = true) } catch (_: Exception) { null }
-                    slots[s] = list
-                    latch.countDown()
+        return false
+    }
+
+    /**
+     * Busca pontual usada por comandos/consultas avulsas: mesma cascata do
+     * PublicWatch (indice -> current_room -> amigos -> listas + diretorio).
+     * Devolve a sala publica achada como JSON, ou null.
+     */
+    fun locateNow(targetCid: String, nick: String, withDirectories: Boolean = true): JSONObject? {
+        val api = Tracker.api
+        val myGen = gen.get()
+        val hit = tryIndex(api, targetCid, nick, myGen)
+            ?: tryRelation(api, targetCid, myGen)
+            ?: tryTargetFriends(api, targetCid, myGen)
+            ?: (if (withDirectories) scanDirectoriesNow(api, targetCid, myGen) else null)
+            ?: return null
+        val meta = hit.meta
+        val people = JSONArray()
+        val ppl = hit.people
+        for (p in ppl) {
+            people.put(
+                JSONObject()
+                    .put("cid", p.cid)
+                    .put("username", p.username)
+                    .put("display_name", p.displayName)
+            )
+        }
+        return JSONObject()
+            .put("roomId", hit.rid)
+            .put("name", meta.optString("name").ifBlank { hit.rid })
+            .put("privacy", meta.optString("privacy", "public"))
+            .put("occupancy", if (ppl.isNotEmpty()) ppl.size else meta.optInt("occupancy", 0))
+            .put("capacity", meta.optInt("capacity", 0))
+            .put("owner", meta.optString("owner", ""))
+            .put("restricted", meta.optBoolean("restricted", false))
+            .put("people", people)
+            .put("ts", System.currentTimeMillis())
+    }
+
+    private fun scanDirectoriesNow(api: ImvuApi, targetCid: String, myGen: Int): Hit? {
+        val deadline = System.currentTimeMillis() + 25_000L
+        val cands = loadCandidateLists(api, myGen)
+        matchRooms(api, targetCid, cands, myGen, minOf(deadline, System.currentTimeMillis() + 12_000L))?.let { return it }
+        val cached = synchronized(dirLock) { ArrayList(dirRooms) }
+        if (cached.isNotEmpty()) {
+            matchRooms(api, targetCid, cached.take(1500), myGen, minOf(deadline, System.currentTimeMillis() + 12_000L))?.let { return it }
+        }
+        var page = 0
+        while (page < DIR_MAX_PAGES && System.currentTimeMillis() < deadline && gen.get() == myGen && api.lastStatus != 429) {
+            val batch = ArrayList<Int>()
+            var k = page
+            while (k < DIR_MAX_PAGES && batch.size < DIR_PAGE_BATCH) {
+                batch.add(k)
+                k++
+            }
+            page = k
+            val futs = batch.map { p ->
+                pages.submit(Callable<List<RoomEntry>?> {
+                    try {
+                        api.exploreRoomsPage(p * DIR_PAGE_SIZE, DIR_PAGE_SIZE, fast = true)
+                    } catch (_: Exception) {
+                        null
+                    }
                 })
             }
-            try { latch.await(30, TimeUnit.SECONDS) } catch (_: InterruptedException) { break }
-            var any = false
+            val rooms = ArrayList<RoomEntry>()
+            val seen = HashSet<String>()
             var empty = false
-            for (s in 0 until count) {
-                val list = slots[s] ?: continue
-                if (list.isEmpty()) {
+            for (f in futs) {
+                val es = try { f.get(15, TimeUnit.SECONDS) } catch (_: Exception) { null } ?: continue
+                if (es.isEmpty()) {
                     empty = true
                     continue
                 }
-                any = true
-                for (e in list) {
-                    if (e.rid.isEmpty() || e.privacy.equals("private", true)) continue
-                    if (!seen.containsKey(e.rid)) seen[e.rid] = e
+                for (e in es) {
+                    if (e.rid.isNotEmpty() && !e.privacy.equals("private", true) && seen.add(e.rid)) rooms.add(e)
                 }
             }
-            if (!any || empty || api.lastStatus == 429) break
-            start += count * pageSize
+            if (rooms.isNotEmpty()) {
+                matchRooms(api, targetCid, rooms, myGen, minOf(deadline, System.currentTimeMillis() + 10_000L))?.let { return it }
+            }
+            if (empty) break
         }
-        val list = seen.values.toList()
-        if (list.isEmpty()) return allPublicCache.take(maxRooms)
-        allPublicAt = now
-        allPublicCache = list
-        return list.take(maxRooms)
+        return null
     }
 
     /**
      * Aquece o indice local enquanto o alvo esta achado: le algumas salas das
-     * candidatas em cache por ciclo (nao dispara busca pesada), para o proximo
-     * rastreio acertar na hora pelo Tier 0.
+     * listas em cache por ciclo (nao dispara busca pesada).
      */
     private fun indexSweep(api: ImvuApi, myGen: Int) {
         val now = System.currentTimeMillis()

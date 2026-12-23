@@ -1,5 +1,5 @@
-Nova aba Presente (Natal 2027) no lugar da aba Bot:
-- digite o nick, le a wishlist da conta e lista os presentes de ate 600 creditos
-- escolha 1 item e o bot tropinha2 compra e envia direto para a conta IMVU
-- 1 resgate por nick a cada 24h, com codigo do envio na tela
-- confere o saldo real do bot e traduz os erros do IMVU (saldo, 429, 2FA...)
+Corrige a tela preta em alguns celulares:
+- interface agora e 100% nativa, nao depende mais do WebView do aparelho (nada de tela preta por WebView antigo ou travado)
+- abas Privada, Publica, Presente (Natal 2027) e Ajustes continuam iguais
+- sala publica: varredura automatica continua de todas as salas, mesmo quando o alvo nao mostra localizacao (indice local + current_room + amigos + diretorio completo paginado)
+- se o alvo sair da sala achada, a varredura volta sozinha
