@@ -96,6 +96,8 @@ class MainActivity : AppCompatActivity() {
     private val ui = Handler(Looper.getMainLooper())
 
     private var pendingApk: File? = null
+    private var updating = false
+    private var downloadInFlight = false
     private var tab = "privada"
 
     // ---- estado: aba Privada ----
@@ -137,6 +139,7 @@ class MainActivity : AppCompatActivity() {
     // ---- modal ----
     private var modalKind = ""
     private var updStatusView: TextView? = null
+    private var updButton: TextView? = null
     private var loginMsgView: TextView? = null
 
     private data class LogRow(val text: String, val time: String, val cls: String)
@@ -296,6 +299,10 @@ class MainActivity : AppCompatActivity() {
         ) {
             pendingApk = null
             installApk(apk)
+        } else if (!downloadInFlight) {
+            // voltou do instalador/configuracao sem pendencia: libera um novo toque
+            updating = false
+            setUpdatingUi(false)
         }
     }
 
@@ -1456,12 +1463,28 @@ class MainActivity : AppCompatActivity() {
         updStatusView?.text = msg
     }
 
+    private fun setUpdatingUi(busy: Boolean) {
+        updButton?.let {
+            it.isEnabled = !busy
+            it.alpha = if (busy) 0.7f else 1f
+            it.text = if (busy) "Baixando..." else "Baixar e instalar"
+        }
+    }
+
     private fun doUpdate(url: String) {
+        if (updating) return
+        if (url.isBlank()) return
+        updating = true
+        downloadInFlight = true
+        setUpdatingUi(true)
         notifyUpdate("baixando atualização...")
         Updater.download(this, url) { file ->
             runOnUiThread {
+                downloadInFlight = false
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 if (file == null) {
+                    updating = false
+                    setUpdatingUi(false)
                     notifyUpdate("falha no download ou assinatura inválida")
                 } else {
                     installApk(file)
@@ -1482,6 +1505,9 @@ class MainActivity : AppCompatActivity() {
                 )
                 notifyUpdate("libere instalar apps desconhecidos e volte ao app")
             } catch (e: Exception) {
+                pendingApk = null
+                updating = false
+                setUpdatingUi(false)
                 notifyUpdate("erro ao abrir configurações: ${e.message}")
             }
             return
@@ -1493,6 +1519,8 @@ class MainActivity : AppCompatActivity() {
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
             startActivity(i)
         } catch (e: Exception) {
+            updating = false
+            setUpdatingUi(false)
             notifyUpdate("erro ao abrir instalador: ${e.message}")
         }
     }
@@ -1529,6 +1557,7 @@ class MainActivity : AppCompatActivity() {
         modalOverlay.removeAllViews()
         modalKind = ""
         updStatusView = null
+        updButton = null
         loginMsgView = null
     }
 
@@ -1567,7 +1596,10 @@ class MainActivity : AppCompatActivity() {
             val st = label("", 12f, cMut).apply { setPadding(0, dp(2), 0, dp(10)) }
             updStatusView = st
             panel.addView(st, mpl())
-            panel.addView(button("Baixar e instalar", true) { doUpdate(d.optString("url")) })
+            val b = button("Baixar e instalar", true) { doUpdate(d.optString("url")) }
+            updButton = b
+            panel.addView(b)
+            setUpdatingUi(updating)
         }
     }
 
