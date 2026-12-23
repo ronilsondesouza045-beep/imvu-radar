@@ -99,6 +99,7 @@ object PublicWatch {
         pendingHit.set(null)
         sweepCursor = 0
         val api = Tracker.api
+        backoffUntil = maxOf(backoffUntil, api.rateLimitedUntil)
 
         // 1) scanner automatico (varre todas as salas publicas, sem depender de localizacao)
         startScanner(myGen, targetCid)
@@ -191,7 +192,8 @@ object PublicWatch {
     // ---------------- tiers rapidos ----------------
 
     private fun isPrivateOrRestricted(meta: JSONObject): Boolean =
-        meta.optBoolean("restricted", false) ||
+        meta.optString("roomId").isEmpty() ||
+            meta.optBoolean("restricted", false) ||
             meta.optString("privacy").equals("private", true)
 
     /** Tier 0: indice local nick/cid -> sala, confirmado pelo roster */

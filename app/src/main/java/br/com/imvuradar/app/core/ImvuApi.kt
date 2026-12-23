@@ -140,6 +140,11 @@ class ImvuApi {
         withSauce: Boolean = false,
         fast: Boolean = false
     ): Pair<Int, String>? {
+        // respeita o Retry-After de um 429 recente: nao manda nada ate a janela passar
+        if (System.currentTimeMillis() < rateLimitedUntil) {
+            lastStatus = 429
+            return 429 to ""
+        }
         return try {
             val b = Request.Builder().url(if (path.startsWith("http")) path else Config.API + path)
             b.header("User-Agent", Config.UA)
@@ -197,6 +202,12 @@ class ImvuApi {
     // ---------------- login ----------------
     fun login(user: String, pass: String): Boolean {
         lastError = ""
+        val waitMs = rateLimitedUntil - System.currentTimeMillis()
+        if (waitMs > 0) {
+            lastError = "login em espera (rate limit ${(waitMs / 1000).coerceAtLeast(1)}s)"
+            android.util.Log.w("IMVURadar", "login: aguardando rate limit (${waitMs / 1000}s)")
+            return false
+        }
         android.util.Log.i("IMVURadar", "login: tentando (user=${user.take(2)}***)")
         val payload = JSONObject()
             .put("gdpr_cookie_acceptance", true)
@@ -561,8 +572,10 @@ class ImvuApi {
     }
 
     fun roomMeta(rid: String, fast: Boolean = false): JSONObject? {
+        if (System.currentTimeMillis() < rateLimitedUntil) return null
         val r = raw("/room/room-$rid", fast = fast)
         if (r == null) return null
+        if (r.first == 429) return null
         if (r.first !in 200..299) {
             // 403 ROOM_NODE-047 = conteudo restrito (sala VIP / pessoal): so a conta dono enxerga
             var err = ""
@@ -591,7 +604,7 @@ class ImvuApi {
     }
 
     fun roomJson(rid: String, fast: Boolean = false): JSONObject {
-        val m = roomMeta(rid, fast) ?: JSONObject()
+        val m = roomMeta(rid, fast) ?: return JSONObject()
         val out = JSONObject()
         out.put("roomId", rid)
         out.put("restricted", m.optBoolean("restricted", false))
@@ -616,6 +629,10 @@ class ImvuApi {
         val m = roomJson(rid)
         val n = rid.substringAfterLast('-', "0")
         val cached = _roomNames[rid] ?: ""
+        if (m.optString("roomId").isEmpty()) {
+            // sem metadados (rede/rate limit): nao inventa "privada"
+            return Pair(cached.ifBlank { rid }, "PUBLICA")
+        }
         if (m.optBoolean("restricted")) {
             val name = cached.ifBlank {
                 if (n == "1") "My Room" else "Sala privada $n"
